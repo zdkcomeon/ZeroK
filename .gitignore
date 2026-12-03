@@ -42,6 +42,7 @@ AGENTS.md
 # ZeroK
 node_modules/
 /dist/
+/release/
 /.zerok/
 .env
 .env.*

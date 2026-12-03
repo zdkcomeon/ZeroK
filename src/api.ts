@@ -6,7 +6,7 @@ export async function request(path: string, init?: RequestInit): Promise<Respons
     response = await fetch(`/api${path}`, init);
   } catch (error) {
     if (init?.signal?.aborted) throw error;
-    throw new Error("无法连接本地服务，请确认 ZeroK 正在运行。");
+    throw new Error(window.zerok?.desktop ? "无法连接本地服务，请重启 ZeroK。" : "无法连接本地服务，请确认 ZeroK 正在运行。");
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);

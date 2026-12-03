@@ -292,6 +292,27 @@ export function WorkspaceDialog({ open, close, workspace, workspaces, error, ref
     }
   }
 
+  async function chooseFolder() {
+    setAddError("");
+    if (window.zerok?.chooseDirectory) {
+      setBusy(true);
+      try {
+        const path = await window.zerok.chooseDirectory();
+        if (!path) return;
+        await addWorkspace(path);
+        close();
+      } catch (failure) {
+        setAddError(failure instanceof Error ? failure.message : "无法添加工作区，请重试。");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    setRequestedPath(null);
+    setListing(null);
+    setChoosing(true);
+  }
+
   return (
     <SidePanel open={open} close={close} titleId="workspace-dialog-title">
       <div className="dialog-body">
@@ -320,8 +341,8 @@ export function WorkspaceDialog({ open, close, workspace, workspaces, error, ref
         </section>
         <section className="workspace-form" aria-label="添加工作区">
           {!choosing ? (
-            <button type="button" className="secondary-button primary-button" disabled={Boolean(error)}
-              onClick={() => { setRequestedPath(null); setListing(null); setAddError(""); setChoosing(true); }}>
+            <button type="button" className="secondary-button primary-button" disabled={Boolean(error) || busy}
+              onClick={() => void chooseFolder()}>
               <Plus size={15} />选择文件夹
             </button>
           ) : (

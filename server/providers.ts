@@ -4,6 +4,9 @@ import { Router, type ErrorRequestHandler } from "express";
 import {
   claudeModels, defaultProviderId, providerAuthLabels, type ProviderAuth, type ProviderConfig, type ProviderProfile,
 } from "../shared/providers";
+import {
+  type ConfigProvider, readAuth, readConfig, saveProviderFiles,
+} from "./user-config";
 
 interface StoredProvider extends ProviderConfig {
   id: string;
@@ -37,14 +40,24 @@ function toProfile({ apiKey, ...provider }: StoredProvider): ProviderProfile {
   };
 }
 
-function fromRow(row: Record<string, unknown>): StoredProvider {
+function fromConfig(provider: ConfigProvider, apiKey?: string): StoredProvider {
   return {
-    id: String(row.id),
-    name: String(row.name),
-    baseUrl: String(row.base_url),
-    auth: row.auth as ProviderAuth,
-    models: JSON.parse(String(row.models)),
-    apiKey: typeof row.api_key === "string" ? row.api_key : undefined,
+    id: provider.id,
+    name: provider.name,
+    baseUrl: provider.base_url,
+    auth: provider.auth,
+    models: provider.models,
+    apiKey,
+  };
+}
+
+function toConfig(provider: StoredProvider): ConfigProvider {
+  return {
+    id: provider.id,
+    name: provider.name,
+    base_url: provider.baseUrl,
+    auth: provider.auth,
+    models: provider.models,
   };
 }
 
@@ -86,37 +99,84 @@ function parseProvider(body: unknown, previous?: StoredProvider): Omit<StoredPro
   return { name, baseUrl, auth, models, apiKey };
 }
 
-export function openProviderStore(database: DatabaseSync) {
-  const list = database.prepare("SELECT * FROM providers ORDER BY rowid");
-  const load = database.prepare("SELECT * FROM providers WHERE id = ?");
-  const insert = database.prepare(`
-    INSERT INTO providers (id, name, base_url, auth, models, api_key) VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  const update = database.prepare("UPDATE providers SET name = ?, base_url = ?, auth = ?, models = ?, api_key = ? WHERE id = ?");
-  const remove = database.prepare("DELETE FROM providers WHERE id = ?");
-  function get(id: string) {
-    const row = load.get(id);
-    return row && fromRow(row);
+function loadSavedProviders(dataRoot: string): StoredProvider[] {
+  const config = readConfig(dataRoot);
+  const auth = readAuth(dataRoot);
+  return config.providers.map((provider) => fromConfig(provider, auth.provider_keys[provider.id]));
+}
+
+function persistSavedProviders(dataRoot: string, providers: StoredProvider[]) {
+  const keys: Record<string, string> = {};
+  for (const provider of providers) {
+    if (provider.apiKey) keys[provider.id] = provider.apiKey;
   }
-  function values(provider: StoredProvider) {
-    return [provider.name, provider.baseUrl, provider.auth, JSON.stringify(provider.models), provider.apiKey ?? null] as const;
+  saveProviderFiles(dataRoot, providers.map(toConfig), keys);
+  console.info(`user_config.providers_saved count=${providers.length} keyed=${Object.keys(keys).length}`);
+}
+
+/** One-time move of provider rows from SQLite into config.toml + auth.json. */
+export function migrateProvidersFromDatabase(dataRoot: string, database: DatabaseSync) {
+  const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'providers'").get();
+  if (!tables) return;
+
+  const rows = database.prepare("SELECT * FROM providers ORDER BY rowid").all() as Record<string, unknown>[];
+  const existing = loadSavedProviders(dataRoot);
+  if (rows.length === 0) {
+    database.exec("DROP TABLE providers");
+    console.info("user_config.providers_migration_dropped_empty_table");
+    return;
   }
+  if (existing.length > 0) {
+    database.exec("DROP TABLE providers");
+    console.info(`user_config.providers_migration_skipped_existing_files sqliteRows=${rows.length} fileProviders=${existing.length}`);
+    return;
+  }
+
+  const migrated: StoredProvider[] = rows.map((row) => ({
+    id: String(row.id),
+    name: String(row.name),
+    baseUrl: String(row.base_url),
+    auth: row.auth as ProviderAuth,
+    models: JSON.parse(String(row.models)) as string[],
+    apiKey: typeof row.api_key === "string" ? row.api_key : undefined,
+  }));
+  persistSavedProviders(dataRoot, migrated);
+  database.exec("DROP TABLE providers");
+  console.info(`user_config.providers_migrated count=${migrated.length}`);
+}
+
+export function openProviderStore(dataRoot: string) {
   return {
-    get: (id: string) => id === defaultProviderId ? envProvider() : get(id),
-    list: () => [envProvider(), ...list.all().map(fromRow)].map(toProfile),
+    get(id: string) {
+      if (id === defaultProviderId) return envProvider();
+      return loadSavedProviders(dataRoot).find((provider) => provider.id === id);
+    },
+    list() {
+      return [envProvider(), ...loadSavedProviders(dataRoot)].map(toProfile);
+    },
     create(body: unknown) {
+      const providers = loadSavedProviders(dataRoot);
       const provider = { ...parseProvider(body), id: randomUUID() };
-      insert.run(provider.id, ...values(provider));
+      providers.push(provider);
+      persistSavedProviders(dataRoot, providers);
       return toProfile(provider);
     },
     update(id: string, body: unknown) {
-      const previous = get(id);
-      if (!previous) return;
-      const provider = { ...parseProvider(body, previous), id };
-      update.run(...values(provider), id);
+      const providers = loadSavedProviders(dataRoot);
+      const index = providers.findIndex((provider) => provider.id === id);
+      if (index < 0) return;
+      const provider = { ...parseProvider(body, providers[index]), id };
+      providers[index] = provider;
+      persistSavedProviders(dataRoot, providers);
       return toProfile(provider);
     },
-    remove: (id: string) => remove.run(id).changes > 0,
+    remove(id: string) {
+      const providers = loadSavedProviders(dataRoot);
+      const next = providers.filter((provider) => provider.id !== id);
+      if (next.length === providers.length) return false;
+      persistSavedProviders(dataRoot, next);
+      return true;
+    },
   };
 }
 

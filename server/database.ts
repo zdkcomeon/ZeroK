@@ -2,8 +2,8 @@ import { closeSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export function openDatabase(appRoot: string) {
-  const dir = join(appRoot, ".zerok");
+export function openDatabase(dataRoot: string) {
+  const dir = join(dataRoot, ".zerok");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, "zerok.sqlite");
   closeSync(openSync(path, "a", 0o600));
@@ -29,15 +29,6 @@ export function openDatabase(appRoot: string) {
       PRIMARY KEY (workspace, id)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS thread_history ON threads (workspace, updated_at DESC);
-
-    CREATE TABLE IF NOT EXISTS providers (
-      id TEXT PRIMARY KEY NOT NULL,
-      name TEXT NOT NULL,
-      base_url TEXT NOT NULL,
-      auth TEXT NOT NULL,
-      models TEXT NOT NULL,
-      api_key TEXT
-    ) STRICT;
 
     CREATE TABLE IF NOT EXISTS sdk_transcript (
       seq INTEGER PRIMARY KEY,

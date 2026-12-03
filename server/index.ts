@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express, { type ErrorRequestHandler, type Response } from "express";
@@ -11,20 +11,26 @@ import { runAgent, safeError } from "./agent";
 import { runCodexAgent } from "./codex-agent";
 import { openDatabase } from "./database";
 import { createInteractions, readDecision } from "./interactions";
-import { openProviderStore, providerRoutes, providerRuntime } from "./providers";
+import { migrateProvidersFromDatabase, openProviderStore, providerRoutes, providerRuntime } from "./providers";
 import { createSessionStore } from "./session-store";
 import { openThreadStore, publicThread, uuidPattern, type StoredThread } from "./store";
 import { browseDirectories, describeWorkspace, openWorkspaceStore, workspaceDirectory, workspacePath } from "./workspaces";
 
 const appRoot = fileURLToPath(new URL("../", import.meta.url));
+const dataRoot = process.env.ZEROK_DATA_DIR?.trim() || appRoot;
 dotenv.config({ path: join(appRoot, ".env"), quiet: true });
+dotenv.config({ path: join(dataRoot, ".env"), quiet: true });
 
-const defaultPath = await workspaceDirectory(resolve(appRoot, process.env.AGENT_WORKSPACE?.trim() || "."));
+const workspaceHint = process.env.AGENT_WORKSPACE?.trim() || ".";
+const defaultPath = isAbsolute(workspaceHint) || workspaceHint.startsWith("~/")
+  ? await workspacePath(workspaceHint)
+  : await workspaceDirectory(resolve(appRoot, workspaceHint));
 if (!defaultPath) throw new Error("AGENT_WORKSPACE 必须指向可访问的目录。");
-const database = openDatabase(appRoot);
+const database = openDatabase(dataRoot);
+migrateProvidersFromDatabase(dataRoot, database);
 const workspaces = openWorkspaceStore(database, defaultPath);
 const threadStores = new Map<string, ReturnType<typeof openThreadStore>>();
-const providerStore = openProviderStore(database);
+const providerStore = openProviderStore(dataRoot);
 const sessionStore = createSessionStore(database);
 const port = Number(process.env.PORT ?? 5173);
 if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("PORT 必须是有效端口。");
@@ -39,7 +45,7 @@ function threadStore(workspace: typeof workspaces.defaultWorkspace) {
   let store = threadStores.get(workspace.id);
   if (!store) {
     const startedAt = Date.now();
-    store = openThreadStore(database, appRoot, workspace.path, workspace.id).catch((error) => {
+    store = openThreadStore(database, dataRoot, workspace.path, workspace.id).catch((error) => {
       threadStores.delete(workspace.id);
       console.error(`Workspace history initialization failed workspaceId=${workspace.id} elapsedMs=${Date.now() - startedAt}`, error);
       throw error;
@@ -66,7 +72,8 @@ app.disable("x-powered-by");
 app.use((req, res, next) => {
   const authority = req.get("host") ?? "";
   const origin = req.get("origin");
-  if (!localHosts.has(authority) || (origin && origin !== `http://${authority}`)) {
+  const allowedOrigin = !origin || origin === `http://${authority}` || origin === "null";
+  if (!localHosts.has(authority) || !allowedOrigin) {
     res.status(403).json({ error: "请从本机的 ZeroK 页面访问。" });
     return;
   }
