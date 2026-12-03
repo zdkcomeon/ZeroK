@@ -1,0 +1,257 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  summarize, updateParts, type CreateTurnRequest, type Decision, type Interaction, type RegisterWorkspaceRequest, type Thread, type ThreadSummary, type Workspace,
+} from "../shared/protocol";
+import type { ProviderInput, ProviderProfile } from "../shared/providers";
+import { get, post, readEvents, request } from "./api";
+
+export interface ActiveTurn {
+  workspaceId: string;
+  threadId: string;
+  turnId: string;
+  ready: boolean;
+  stopping: boolean;
+  interactions: Interaction[];
+}
+
+const workspaceStorageKey = "zerok.workspaceId";
+
+function locationView() {
+  const threadId = /^#[\da-f-]{36}$/i.test(location.hash) ? location.hash.slice(1) : null;
+  const workspaceId = new URLSearchParams(location.search).get("workspaceId");
+  return { workspaceId: workspaceId ?? (threadId ? null : localStorage.getItem(workspaceStorageKey)), threadId };
+}
+
+function workspaceRoute(path: string, workspaceId: string) {
+  return `${path}?${new URLSearchParams({ workspaceId })}`;
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : "请求失败，请重试。";
+}
+
+export function useWorkspace() {
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [providers, setProviders] = useState<ProviderProfile[]>([]);
+  const [summaries, setSummaries] = useState<Record<string, ThreadSummary[]>>({});
+  const [threads, setThreads] = useState<Record<string, Thread>>({});
+  const [view, setView] = useState(locationView);
+  const [active, setActive] = useState<ActiveTurn | null>(null);
+  const [connectionError, setConnectionError] = useState("");
+  const [historyError, setHistoryError] = useState<{ workspaceId: string; message: string } | null>(null);
+  const [threadError, setThreadError] = useState("");
+  const [notice, setNotice] = useState<{ workspaceId: string; message: string } | null>(null);
+  const [revision, setRevision] = useState(0);
+  const viewRef = useRef(view);
+  const sending = useRef(false);
+  const workspace = workspaces.find(({ id }) => id === view.workspaceId) ?? workspaces[0] ?? null;
+  const workspaceId = workspace?.id;
+  const selectedId = !view.workspaceId || view.workspaceId === workspaceId ? view.threadId : null;
+  const thread = workspaceId && selectedId ? threads[`${workspaceId}/${selectedId}`] : undefined;
+
+  function showView(next: ReturnType<typeof locationView>) {
+    viewRef.current = next;
+    setView(next);
+    setThreadError("");
+  }
+
+  function selectView(nextWorkspaceId: string | null, threadId: string | null) {
+    showView({ workspaceId: nextWorkspaceId, threadId });
+    if (nextWorkspaceId) localStorage.setItem(workspaceStorageKey, nextWorkspaceId);
+    const url = new URL(location.href);
+    if (nextWorkspaceId) url.searchParams.set("workspaceId", nextWorkspaceId);
+    else url.searchParams.delete("workspaceId");
+    url.hash = threadId ?? "";
+    history.replaceState(null, "", url);
+  }
+
+  function select(id: string | null) {
+    setNotice(null);
+    selectView(workspaceId ?? null, id);
+  }
+
+  useEffect(() => {
+    const update = () => {
+      const next = locationView();
+      if (next.workspaceId === viewRef.current.workspaceId && next.threadId === viewRef.current.threadId) return;
+      showView(next);
+    };
+    window.addEventListener("hashchange", update);
+    window.addEventListener("popstate", update);
+    return () => {
+      window.removeEventListener("hashchange", update);
+      window.removeEventListener("popstate", update);
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    Promise.all([
+      get<Workspace[]>("/workspaces", signal),
+      get<ProviderProfile[]>("/providers", signal),
+    ]).then(([projects, profiles]) => {
+      if (signal.aborted) return;
+      setWorkspaces((current) => [...projects, ...current.filter(({ id }) => !projects.some((project) => project.id === id))]);
+      setProviders(profiles);
+      setConnectionError("");
+    }).catch((error) => {
+      if (!signal.aborted) setConnectionError(errorMessage(error));
+    });
+    return () => controller.abort();
+  }, [revision]);
+
+  function saveSummaries(id: string, records: ThreadSummary[]) {
+    setSummaries((current) => {
+      const merged = new Map(current[id]?.map((item) => [item.id, item]));
+      for (const item of records) {
+        const previous = merged.get(item.id);
+        if (!previous || item.updatedAt > previous.updatedAt || (item.updatedAt === previous.updatedAt && item.status !== "running")) {
+          merged.set(item.id, item);
+        }
+      }
+      return { ...current, [id]: [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt) };
+    });
+  }
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    get<ThreadSummary[]>(workspaceRoute("/threads", workspaceId), signal)
+      .then((records) => {
+        if (signal.aborted) return;
+        saveSummaries(workspaceId, records);
+        setHistoryError(null);
+      })
+      .catch((error) => {
+        if (!signal.aborted) setHistoryError({ workspaceId, message: errorMessage(error) });
+      });
+    return () => controller.abort();
+  }, [workspaceId, revision]);
+
+  const viewingActiveThread = Boolean(active && active.workspaceId === workspaceId && active.threadId === selectedId);
+  useEffect(() => {
+    if (!workspaceId || !selectedId || viewingActiveThread) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    get<Thread>(workspaceRoute(`/threads/${selectedId}`, workspaceId), signal)
+      .then((thread) => {
+        if (signal.aborted) return;
+        saveView(thread);
+        setThreadError("");
+      })
+      .catch((error) => {
+        if (!signal.aborted) setThreadError(errorMessage(error));
+      });
+    return () => controller.abort();
+  }, [workspaceId, selectedId, viewingActiveThread, revision]);
+
+  function saveView(thread: Thread) {
+    setThreads((current) => ({ ...current, [`${thread.workspaceId}/${thread.id}`]: thread }));
+    saveSummaries(thread.workspaceId, [summarize(thread)]);
+  }
+
+  async function send(turn: Omit<CreateTurnRequest, "id">, accepted: () => void) {
+    if (!workspaceId || !turn.prompt || sending.current) return;
+    sending.current = true;
+    const sourceView = viewRef.current;
+    const existingId = selectedId;
+    const threadId = existingId ?? crypto.randomUUID();
+    const key = `${workspaceId}/${threadId}`;
+    const turnId = crypto.randomUUID();
+    setNotice(null);
+    setActive({ workspaceId, threadId, turnId, ready: false, stopping: false, interactions: [] });
+    let finished = false;
+    let started = false;
+    try {
+      const response = await post(workspaceRoute(`/threads/${threadId}/turns`, workspaceId), { id: turnId, ...turn });
+      await readEvents(response, (event) => {
+        switch (event.type) {
+          case "start":
+            started = true;
+            saveView(event.thread);
+            if (!existingId && viewRef.current === sourceView) selectView(workspaceId, threadId);
+            accepted();
+            setActive((run) => run && { ...run, ready: true });
+            break;
+          case "part":
+          case "delta":
+            setThreads((current) => {
+              const thread = current[key];
+              if (!thread) return current;
+              const turns = thread.turns.map((turn) => turn.id === turnId
+                ? { ...turn, parts: updateParts(turn.parts, event) }
+                : turn);
+              return { ...current, [key]: { ...thread, turns } };
+            });
+            break;
+          case "interaction":
+            setActive((run) => run && { ...run, interactions: [...run.interactions, event.interaction] });
+            break;
+          case "interaction-end":
+            setActive((run) => run && { ...run, interactions: run.interactions.filter(({ id }) => id !== event.id) });
+            break;
+          case "finish":
+            finished = true;
+            saveView(event.thread);
+            break;
+        }
+      });
+      if (!finished) throw new Error("与 Agent 的连接已中断，可刷新任务查看已保存的记录。");
+    } catch (error) {
+      const message = started && !finished ? "与 Agent 的连接已中断，可刷新任务查看已保存的记录。" : errorMessage(error);
+      setNotice({ workspaceId, message });
+    } finally {
+      sending.current = false;
+      setActive(null);
+    }
+  }
+
+  async function stop(turnId: string) {
+    setActive((run) => run?.turnId === turnId ? { ...run, stopping: true } : run);
+    try {
+      await post(`/turns/${turnId}/stop`, {});
+    } catch (error) {
+      if (active?.turnId === turnId) setNotice({ workspaceId: active.workspaceId, message: errorMessage(error) });
+      setActive((run) => run?.turnId === turnId ? { ...run, stopping: false } : run);
+    }
+  }
+
+  return {
+    workspace, workspaces, providers, summaries: workspaceId ? summaries[workspaceId] ?? [] : [],
+    selectedId, active, connectionError, threadError, thread,
+    historyError: historyError && historyError.workspaceId === workspaceId ? historyError.message : undefined,
+    notice: notice && notice.workspaceId === workspaceId ? notice.message : undefined,
+    select, send, stop,
+    selectWorkspace(id: string) {
+      if (id !== workspaceId) selectView(id, null);
+    },
+    async addWorkspace(path: string) {
+      const input: RegisterWorkspaceRequest = { path };
+      const response = await post("/workspaces", input);
+      const saved: Workspace = await response.json();
+      setWorkspaces((current) => current.some(({ id }) => id === saved.id)
+        ? current.map((item) => item.id === saved.id ? saved : item)
+        : [...current, saved]);
+      if (saved.id !== workspaceId) selectView(saved.id, null);
+    },
+    async saveProvider(input: ProviderInput, id?: string) {
+      const response = id ? await post(`/providers/${id}`, input, "PUT") : await post("/providers", input);
+      const saved: ProviderProfile = await response.json();
+      setProviders((current) => current.some((provider) => provider.id === saved.id)
+        ? current.map((provider) => provider.id === saved.id ? saved : provider)
+        : [...current, saved]);
+      return saved;
+    },
+    async removeProvider(id: string) {
+      await request(`/providers/${id}`, { method: "DELETE" });
+      setProviders((current) => current.filter((provider) => provider.id !== id));
+    },
+    async respond(turnId: string, id: string, decision: Decision) {
+      await post(`/turns/${turnId}/interactions/${id}`, decision);
+    },
+    refresh: () => setRevision((value) => value + 1),
+    dismissNotice: () => setNotice(null),
+  };
+}

@@ -38,3 +38,11 @@ AGENTS.md
 /.codex/config.toml
 /.codex/
 /.openidea/
+
+# ZeroK
+node_modules/
+/dist/
+/.zerok/
+.env
+.env.*
+!.env.example

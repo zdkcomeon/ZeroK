@@ -1,0 +1,351 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createServer } from "node:http";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+import express, { type ErrorRequestHandler, type Response } from "express";
+import { agentModes, agents, maxPromptLength, modes, type Agent, type Mode, type StreamEvent, type Turn } from "../shared/protocol";
+import { defaultProviderId } from "../shared/providers";
+import { runAgent, safeError } from "./agent";
+import { runCodexAgent } from "./codex-agent";
+import { openDatabase } from "./database";
+import { createInteractions, readDecision } from "./interactions";
+import { openProviderStore, providerRoutes, providerRuntime } from "./providers";
+import { createSessionStore } from "./session-store";
+import { openThreadStore, publicThread, uuidPattern, type StoredThread } from "./store";
+import { describeWorkspace, openWorkspaceStore, workspaceDirectory, workspacePath } from "./workspaces";
+
+const appRoot = fileURLToPath(new URL("../", import.meta.url));
+dotenv.config({ path: join(appRoot, ".env"), quiet: true });
+
+const defaultPath = await workspaceDirectory(resolve(appRoot, process.env.AGENT_WORKSPACE?.trim() || "."));
+if (!defaultPath) throw new Error("AGENT_WORKSPACE 必须指向可访问的目录。");
+const database = openDatabase(appRoot);
+const workspaces = openWorkspaceStore(database, defaultPath);
+const threadStores = new Map<string, ReturnType<typeof openThreadStore>>();
+const providerStore = openProviderStore(database);
+const sessionStore = createSessionStore(database);
+const port = Number(process.env.PORT ?? 5173);
+if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("PORT 必须是有效端口。");
+const host = "127.0.0.1";
+const localHosts = new Set([`${host}:${port}`, `localhost:${port}`]);
+if (port === 80) {
+  localHosts.add(host);
+  localHosts.add("localhost");
+}
+
+function threadStore(workspace: typeof workspaces.defaultWorkspace) {
+  let store = threadStores.get(workspace.id);
+  if (!store) {
+    const startedAt = Date.now();
+    store = openThreadStore(database, appRoot, workspace.path, workspace.id).catch((error) => {
+      threadStores.delete(workspace.id);
+      console.error(`Workspace history initialization failed workspaceId=${workspace.id} elapsedMs=${Date.now() - startedAt}`, error);
+      throw error;
+    });
+    threadStores.set(workspace.id, store);
+  }
+  return store;
+}
+
+function selectWorkspace(workspaceId: unknown, res: Response) {
+  if (workspaceId === undefined) return workspaces.defaultWorkspace;
+  const workspace = typeof workspaceId === "string" ? workspaces.get(workspaceId) : undefined;
+  if (!workspace) {
+    const requestedId = typeof workspaceId === "string" && uuidPattern.test(workspaceId) ? workspaceId : "invalid";
+    console.warn(`Workspace selection failed workspaceId=${requestedId}`);
+    res.status(404).json({ error: "找不到这个工作区。" });
+  }
+  return workspace;
+}
+
+const app = express();
+const server = createServer(app);
+app.disable("x-powered-by");
+app.use((req, res, next) => {
+  const authority = req.get("host") ?? "";
+  const origin = req.get("origin");
+  if (!localHosts.has(authority) || (origin && origin !== `http://${authority}`)) {
+    res.status(403).json({ error: "请从本机的 ZeroK 页面访问。" });
+    return;
+  }
+  res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
+  next();
+});
+
+const api = express.Router();
+app.use("/api", api);
+api.use((req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  if (["POST", "PUT"].includes(req.method) && !req.is("application/json")) {
+    res.status(415).json({ error: "请求必须使用 JSON。" });
+    return;
+  }
+  next();
+});
+api.use(express.json({ limit: "256kb" }));
+api.use("/providers", providerRoutes(providerStore));
+
+api.get("/workspaces", async (_req, res) => {
+  res.json(await Promise.all(workspaces.list().map(describeWorkspace)));
+});
+api.post("/workspaces", async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  console.info(`Workspace registration started requestId=${requestId}`);
+  try {
+    const path = await workspacePath(req.body?.path);
+    if (!path) {
+      console.warn(`Workspace registration rejected the directory requestId=${requestId} elapsedMs=${Date.now() - startedAt}`);
+      res.status(400).json({ error: "请输入可访问的本机目录，支持绝对路径或以 ~/ 开头的路径。" });
+      return;
+    }
+    const workspace = await describeWorkspace(workspaces.register(path));
+    console.info(`Workspace registration finished requestId=${requestId} workspaceId=${workspace.id} elapsedMs=${Date.now() - startedAt}`);
+    res.json(workspace);
+  } catch (error) {
+    console.error(`Workspace registration failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+
+api.get("/workspace", async (req, res) => {
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (workspace) res.json(await describeWorkspace(workspace));
+});
+
+api.get("/threads", async (req, res) => {
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (!workspace) return;
+  const store = await threadStore(workspace);
+  res.json(store.list());
+});
+api.get("/threads/:threadId", async (req, res) => {
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (!workspace) return;
+  const store = await threadStore(workspace);
+  const thread = store.get(req.params.threadId);
+  if (!thread) {
+    res.status(404).json({ error: "找不到这项任务。" });
+    return;
+  }
+  res.json(publicThread(thread));
+});
+
+let activeRun: {
+  turnId: string;
+  controller: AbortController;
+  interactions: ReturnType<typeof createInteractions>;
+} | undefined;
+
+api.post("/threads/:threadId/turns", async (req, res) => {
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (!workspace) return;
+  const { threadId } = req.params;
+  const body = req.body ?? {};
+  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  if (!uuidPattern.test(threadId)
+    || typeof body.id !== "string" || !uuidPattern.test(body.id)
+    || !prompt || prompt.length > maxPromptLength
+    || (body.agent !== undefined && (typeof body.agent !== "string" || !Object.hasOwn(agents, body.agent)))
+    || typeof body.mode !== "string" || !Object.hasOwn(modes, body.mode)) {
+    res.status(400).json({ error: "任务参数无效，请检查输入后重试。" });
+    return;
+  }
+  const taskLog = `workspaceId=${workspace.id} threadId=${threadId} turnId=${body.id}`;
+  const workspaceStartedAt = Date.now();
+  console.info(`Task workspace validation started ${taskLog}`);
+  const directory = await workspaceDirectory(workspace.path).catch((error) => {
+    console.error(`Task workspace validation failed ${taskLog} elapsedMs=${Date.now() - workspaceStartedAt}`, error);
+    throw error;
+  });
+  if (directory !== workspace.path) {
+    console.warn(`Task workspace is unavailable ${taskLog} elapsedMs=${Date.now() - workspaceStartedAt}`);
+    res.status(409).json({ error: "工作区目录已移动、删除或无法访问。请重新添加当前目录。" });
+    return;
+  }
+  console.info(`Task workspace validation finished ${taskLog} elapsedMs=${Date.now() - workspaceStartedAt}`);
+  const store = await threadStore(workspace);
+  if (res.destroyed) return;
+  if (activeRun) {
+    res.status(409).json({ error: "当前已有任务运行，请等待它完成或停止后再发送。" });
+    return;
+  }
+  const previous = store.get(threadId);
+  const agent: Agent = body.agent ?? previous?.agent ?? "claude";
+  const mode: Mode = body.mode;
+  if (previous && agent !== (previous.agent ?? "claude")) {
+    res.status(409).json({ error: "这项任务已绑定 Agent 框架。请选择相同框架，或新建任务。" });
+    return;
+  }
+  if (!agentModes[agent].includes(mode)) {
+    res.status(400).json({ error: "这个 Agent 框架不支持所选的执行权限。" });
+    return;
+  }
+  if (previous?.turns.some((turn) => turn.id === body.id)) {
+    res.status(409).json({ error: "这条消息已发送，请刷新任务记录。" });
+    return;
+  }
+
+  let runtime: ReturnType<typeof providerRuntime> | undefined;
+  let model = "";
+  let providerInfo: Pick<Turn, "providerId" | "providerName"> = {};
+  if (agent === "claude") {
+    const providerId = body.providerId ?? defaultProviderId;
+    const provider = typeof providerId === "string" ? providerStore.get(providerId) : undefined;
+    if (typeof body.model !== "string" || !provider || !provider.models.includes(body.model)) {
+      res.status(400).json({ error: "找不到该提供商或模型，请刷新列表并重新选择。" });
+      return;
+    }
+    if (provider.auth !== "none" && !provider.apiKey) {
+      res.status(503).json({ error: providerId === defaultProviderId
+        ? "未配置 ANTHROPIC_API_KEY。可在 .env 中设置，或在「模型提供商」中添加其他配置。"
+        : "该提供商缺少 API 密钥，请先完成配置。" });
+      return;
+    }
+    model = body.model;
+    providerInfo = { providerId, providerName: providerId === defaultProviderId ? "Claude" : provider.name };
+    runtime = providerRuntime(provider, model);
+  }
+  const now = Date.now();
+  const turn: Turn = {
+    id: body.id, prompt, model, mode, ...providerInfo,
+    startedAt: now, status: "running", parts: [],
+  };
+  const firstLine = prompt.split(/\r?\n/, 1)[0];
+  const titleChars = Array.from(firstLine);
+  const thread: StoredThread = {
+    id: threadId,
+    workspaceId: workspace.id,
+    agent,
+    title: previous?.title ?? (titleChars.length > 50 ? `${titleChars.slice(0, 50).join("")}…` : firstLine),
+    sdkSessionId: previous?.sdkSessionId,
+    updatedAt: now, status: "running", turns: [...(previous?.turns ?? []), turn],
+  };
+  const controller = new AbortController();
+  const emit = (event: StreamEvent) => {
+    if (!res.destroyed && !res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+  };
+  const interactions = createInteractions(emit, controller.signal);
+  activeRun = { turnId: turn.id, controller, interactions };
+  res.once("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  const saveStartedAt = Date.now();
+  try {
+    store.save(thread);
+    console.info(`Task saved its new turn ${taskLog} changes=1 elapsedMs=${Date.now() - saveStartedAt}`);
+  } catch (error) {
+    activeRun = undefined;
+    console.error(`Task could not save its new turn ${taskLog} elapsedMs=${Date.now() - saveStartedAt}`, error);
+    res.status(500).json({ error: "无法保存任务记录，请检查 .zerok 目录权限。" });
+    return;
+  }
+
+  res.set("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.flushHeaders();
+  emit({ type: "start", thread: publicThread(thread) });
+  const heartbeat = setInterval(() => emit({ type: "ping" }), 15_000);
+  console.info(`Task started its agent run ${taskLog} agent=${agent} mode=${turn.mode} promptLength=${prompt.length} elapsedMs=${Date.now() - now}`);
+  const runOptions = { workspace: workspace.path, thread, turn, emit, saveSession: () => store.save(thread) };
+  try {
+    if (runtime) {
+      await runAgent({ ...runOptions, runtime, sessionStore, abortController: controller, canUseTool: interactions.canUseTool });
+    } else {
+      await runCodexAgent({ ...runOptions, signal: controller.signal });
+    }
+  } catch (error) {
+    turn.status = "error";
+    turn.error = agent === "codex" ? "Codex 未能启动。请检查本机 Codex 安装和配置。"
+      : safeError(error instanceof Error ? error.message : String(error), runtime?.secret);
+    console.error(`Task agent run failed ${taskLog} agent=${agent} elapsedMs=${Date.now() - now}`, new Error(turn.error));
+  } finally {
+    clearInterval(heartbeat);
+    if (controller.signal.aborted && turn.status !== "complete") {
+      turn.status = "stopped";
+      delete turn.error;
+    }
+    turn.parts = turn.parts.map((part) => part.kind === "tool" && part.status === "running"
+      ? { ...part, status: turn.status === "stopped" ? "stopped" : "unknown" }
+      : part);
+    thread.updatedAt = Date.now();
+    turn.elapsedMs = thread.updatedAt - turn.startedAt;
+    const saveStartedAt = Date.now();
+    try {
+      thread.status = turn.status;
+      store.save(thread);
+      console.info(`Task saved its result ${taskLog} status=${thread.status} changes=1 elapsedMs=${Date.now() - saveStartedAt}`);
+    } catch (error) {
+      console.error(`Task could not save its result ${taskLog} elapsedMs=${Date.now() - saveStartedAt}`, error);
+      thread.status = turn.status = "error";
+      turn.error = "无法保存本轮结果，请检查 .zerok 目录权限。";
+    }
+    controller.abort();
+    activeRun = undefined;
+    console.info(`Task finished its agent run ${taskLog} status=${turn.status} elapsedMs=${Date.now() - now}`);
+    emit({ type: "finish", thread: publicThread(thread) });
+    res.end();
+  }
+});
+
+api.post("/turns/:turnId/stop", (req, res) => {
+  if (activeRun?.turnId !== req.params.turnId) {
+    res.status(409).json({ error: "这轮任务已经结束。" });
+    return;
+  }
+  activeRun.controller.abort();
+  res.sendStatus(204);
+});
+
+api.post("/turns/:turnId/interactions/:interactionId", (req, res) => {
+  const decision = readDecision(req.body);
+  if (!decision) {
+    res.status(400).json({ error: "请选择操作或填写有效的答案。" });
+    return;
+  }
+  if (activeRun?.turnId !== req.params.turnId
+    || !activeRun.interactions.respond(req.params.interactionId, decision)) {
+    res.status(409).json({ error: "此请求已结束，或答案与问题数量不符。" });
+    return;
+  }
+  res.sendStatus(204);
+});
+
+api.use((_req, res) => res.status(404).json({ error: "找不到这个接口。" }));
+const handleApiError: ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) {
+    next(error);
+  } else if (error.status === 413) {
+    res.status(413).json({ error: "输入内容过长。" });
+  } else if (error.status === 400) {
+    res.status(400).json({ error: "JSON 请求格式有误。" });
+  } else {
+    console.error("接口执行失败", error);
+    res.status(500).json({ error: "服务暂时无法处理这个请求。" });
+  }
+};
+api.use(handleApiError);
+
+if (process.argv.includes("--dev")) {
+  const { createServer: createViteServer } = await import("vite");
+  const vite = await createViteServer({
+    root: appRoot,
+    server: {
+      middlewareMode: true,
+      ws: { server },
+      fs: { allow: [appRoot] },
+      watch: { ignored: ["**/.zerok/**"] },
+    },
+  });
+  app.use(vite.middlewares);
+} else {
+  const dist = join(appRoot, "dist");
+  if (!existsSync(join(dist, "index.html"))) throw new Error("请先运行 bun run build。");
+  app.use(express.static(dist));
+}
+
+server.listen(port, host, () => {
+  console.log(`ZeroK is listening url=http://${host}:${port} defaultWorkspace=${defaultPath}`);
+});

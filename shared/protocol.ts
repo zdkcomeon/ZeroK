@@ -1,0 +1,164 @@
+export const agents = {
+  claude: "Claude Agent",
+  codex: "Codex",
+};
+
+export const modes = {
+  review: "需要审批",
+  read: "只读模式",
+  write: "允许工作区写入",
+};
+export const maxPromptLength = 32_000;
+
+export type Agent = keyof typeof agents;
+export type Mode = keyof typeof modes;
+export type TurnStatus = "running" | "complete" | "stopped" | "error";
+
+export const agentModes: Record<Agent, readonly Mode[]> = {
+  claude: ["review", "read"],
+  codex: ["read", "write"],
+};
+
+/** 已登记的本机项目工作区。 */
+export interface Workspace {
+  /** `id` 是稳定的 UUID，用于选择工作区。 */
+  id: string;
+  /** `name` 取自目录名，用于显示。 */
+  name: string;
+  /** `path` 是解析符号链接后的本机绝对目录。 */
+  path: string;
+  /** `branch` 是当前 Git 分支。分离 HEAD 时返回 `detached HEAD`，无法读取时返回 null。 */
+  branch: string | null;
+  /** `hasApiKey` 表示服务是否配置了默认 Anthropic API 密钥。 */
+  hasApiKey: boolean;
+}
+
+/** 登记一个本机项目目录的 JSON 请求。 */
+export interface RegisterWorkspaceRequest {
+  /** `path` 必填，使用绝对路径或以 `~/` 开头的路径。重复登记同一目录时返回已有工作区。 */
+  path: string;
+}
+
+/** 工作区任务列表和任务详情共用的 JSON 摘要。 */
+export interface ThreadSummary {
+  /** `id` 是任务 UUID。 */
+  id: string;
+  /** `workspaceId` 是任务所属的工作区 UUID。 */
+  workspaceId: string;
+  /** `agent` 是任务使用的执行框架。旧任务缺省时使用 claude。 */
+  agent?: Agent;
+  /** `title` 是任务的显示标题。 */
+  title: string;
+  /** `updatedAt` 是最近更新时间，使用 Unix 时间戳，单位为毫秒。 */
+  updatedAt: number;
+  /** `status` 是最近一轮的状态，可取 running、complete、stopped 或 error。 */
+  status: TurnStatus;
+}
+
+/** 包含任务摘要和已有对话的 JSON 任务详情。 */
+export interface Thread extends ThreadSummary {
+  /** `turns` 按发送顺序返回任务内的各轮消息。 */
+  turns: Turn[];
+}
+
+/** 发送新任务或继续已有任务时的 JSON 请求。 */
+export interface CreateTurnRequest {
+  /** `id` 必填，消息 UUID，同一任务内不可重复。 */
+  id: string;
+  /** `prompt` 必填，去除两端空白后最多 32000 个字符。 */
+  prompt: string;
+  /** `agent` 可选，claude 或 codex，缺省时使用 claude；续聊应沿用任务的框架。 */
+  agent?: Agent;
+  /** `providerId` 仅用于 Claude，缺省时使用内置 Anthropic 提供商。 */
+  providerId?: string;
+  /** `model` 是 Claude 提供商支持的模型 ID，Claude 任务必填；Codex 使用本地模型配置。 */
+  model?: string;
+  /** `mode` 必填，Claude 支持 review 和 read，Codex 支持 read 和 write。 */
+  mode: Mode;
+}
+
+/** 任务记录中一轮用户请求及对应的 Agent 执行结果。 */
+export interface Turn {
+  /** `id` 是这轮消息的 UUID。 */
+  id: string;
+  /** `prompt` 是用户提交的任务内容。 */
+  prompt: string;
+  /** `model` 是所用模型的 ID，Codex 使用本地配置且模型未知时可为空。 */
+  model: string;
+  /** `providerId` 是 Claude 提供商 ID，旧任务和 Codex 任务可能省略。 */
+  providerId?: string;
+  /** `providerName` 是该轮发送时的提供商名称，未记录时省略。 */
+  providerName?: string;
+  /** `mode` 是该轮工具权限，可取 review、read 或 write。 */
+  mode: Mode;
+  /** `startedAt` 是开始时间，使用毫秒 Unix 时间戳。 */
+  startedAt: number;
+  /** `elapsedMs` 是该轮耗时，单位毫秒，结束后返回。 */
+  elapsedMs?: number;
+  /** `costUsd` 是该轮费用，单位美元，提供商给出费用时返回。 */
+  costUsd?: number;
+  /** `status` 可取 running、complete、stopped 或 error。 */
+  status: TurnStatus;
+  /** `error` 是该轮报错或中断信息，存在时返回。 */
+  error?: string;
+  /** `parts` 按输出顺序保存文本和工具调用。 */
+  parts: Part[];
+}
+
+export interface TextPart {
+  kind: "text";
+  id: string;
+  text: string;
+}
+
+export interface ToolPart {
+  kind: "tool";
+  id: string;
+  name: string;
+  input: string;
+  status: "running" | "done" | "failed" | "stopped" | "unknown";
+  output?: string;
+}
+
+export type Part = TextPart | ToolPart;
+
+export interface Question {
+  question: string;
+  header: string;
+  options: { label: string; description: string }[];
+  multiSelect: boolean;
+}
+
+export type Interaction =
+  | { kind: "approval"; id: string; name: string; input: string; reason?: string }
+  | { kind: "question"; id: string; questions: Question[] };
+
+export type Decision =
+  | { action: "allow" | "deny" }
+  | { action: "answer"; answers: string[] };
+
+export type PartUpdate =
+  | { type: "part"; part: Part }
+  | { type: "delta"; id: string; text: string };
+
+export type StreamEvent =
+  | { type: "start" | "finish"; thread: Thread }
+  | { type: "interaction"; interaction: Interaction }
+  | { type: "interaction-end"; id: string }
+  | { type: "ping" }
+  | PartUpdate;
+
+export function updateParts(parts: Part[], update: PartUpdate): Part[] {
+  if (update.type === "delta") {
+    return parts.map((part) => part.kind === "text" && part.id === update.id
+      ? { ...part, text: part.text + update.text }
+      : part);
+  }
+
+  if (!parts.some((part) => part.id === update.part.id)) return [...parts, update.part];
+  return parts.map((part) => part.id === update.part.id ? update.part : part);
+}
+
+export function summarize({ id, workspaceId, title, updatedAt, status, agent }: Thread): ThreadSummary {
+  return { id, workspaceId, title, updatedAt, status, agent };
+}

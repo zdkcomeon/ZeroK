@@ -1,0 +1,206 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getSessionInfo, importSessionToStore, query } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, Query, SDKUserMessage, SessionStore } from "@anthropic-ai/claude-agent-sdk";
+import { updateParts, type PartUpdate, type ToolPart, type Turn } from "../shared/protocol";
+import type { ProviderRuntime } from "./providers";
+import type { StoredThread } from "./store";
+
+const readTools = ["Read", "Glob", "Grep", "AskUserQuestion"];
+const editTools = ["Edit", "Write", "Bash"];
+const privatePaths = ["//**/.env", "//**/.env.*", "//**/.zerok/**"];
+const maxToolOutput = 12_000;
+
+function clipToolDetails(text: string): string {
+  return text.length > maxToolOutput ? `${text.slice(0, maxToolOutput)}\n…（显示已截断）` : text;
+}
+
+const assistantErrors: Record<string, string> = {
+  authentication_failed: "身份验证失败，请检查所选提供商的密钥、认证方式和 Base URL。",
+  billing_error: "所选提供商的账户无法计费，请检查余额和账单设置。",
+  rate_limit: "所选提供商已达到速率限制，请稍后重试。",
+  invalid_request: "所选提供商拒绝了请求，请检查模型 ID 和 Anthropic Messages 兼容性。",
+  server_error: "所选提供商暂时不可用，请稍后重试。",
+};
+
+export function safeError(text: string, secret?: string): string {
+  return (secret ? text.replaceAll(secret, "[API 密钥]") : text).slice(0, 1_600);
+}
+
+interface RunOptions {
+  workspace: string;
+  thread: StoredThread;
+  turn: Turn;
+  runtime: ProviderRuntime;
+  sessionStore: SessionStore;
+  abortController: AbortController;
+  canUseTool: CanUseTool;
+  emit: (event: PartUpdate) => void;
+  saveSession: () => void;
+}
+
+export async function runAgent(options: RunOptions) {
+  const { workspace, thread, turn, runtime, sessionStore, abortController, canUseTool, emit, saveSession } = options;
+  const previousId = thread.sdkSessionId;
+  let resume: string | undefined;
+  if (previousId) {
+    if (await getSessionInfo(previousId, { dir: workspace, sessionStore })) {
+      resume = previousId;
+    } else if (await getSessionInfo(previousId, { dir: workspace })) {
+      await importSessionToStore(previousId, sessionStore, { dir: workspace });
+      resume = previousId;
+    } else if (thread.turns.slice(0, -1).some((previous) => previous.status === "complete" || previous.parts.length > 0)) {
+      throw new Error("找不到这项任务的 Claude 会话记录。请新建任务后继续。");
+    } else {
+      // Initialization can emit a session ID before the SDK writes a transcript.
+      delete thread.sdkSessionId;
+    }
+  }
+  abortController.signal.throwIfAborted();
+
+  // Leave stdin open during the turn so the SDK can accept permission responses.
+  let closeInput!: () => void;
+  const inputClosed = new Promise<void>((resolve) => { closeInput = resolve; });
+  async function* input(): AsyncGenerator<SDKUserMessage> {
+    yield {
+      type: "user",
+      message: { role: "user", content: turn.prompt },
+      parent_tool_use_id: null,
+      session_id: resume ?? "",
+      uuid: turn.id as SDKUserMessage["uuid"],
+    };
+    await inputClosed;
+  }
+
+  const update = (event: PartUpdate) => {
+    turn.parts = updateParts(turn.parts, event);
+    emit(event);
+  };
+  const putText = (id: string, text: string) => update({ type: "part", part: { kind: "text", id, text } });
+  const tools = new Map<string, ToolPart>();
+  let streamedMessage = "";
+  const unfinishedTextIds: string[] = [];
+  let lastApiError: string | undefined;
+  let mirrorFailed = false;
+  const rememberSession = (id: string) => {
+    if (id && thread.sdkSessionId !== id) {
+      thread.sdkSessionId = id;
+      saveSession();
+    }
+  };
+
+  // The SDK writes JSONL before mirroring; keep its working copy temporary.
+  const configDir = await mkdtemp(join(tmpdir(), "zerok-claude-"));
+  let messages: Query | undefined;
+  try {
+    messages = query({
+      prompt: input(),
+      options: {
+        cwd: workspace,
+        resume,
+        env: { ...runtime.env, CLAUDE_CONFIG_DIR: configDir },
+        abortController,
+        model: runtime.model,
+        sessionStore,
+        includePartialMessages: true,
+        maxTurns: 30,
+        settingSources: [],
+        strictMcpConfig: true,
+        systemPrompt: { type: "preset", preset: "claude_code" },
+        permissionMode: "default",
+        tools: turn.mode === "read" ? readTools : [...readTools, ...editTools],
+        disallowedTools: [
+          "mcp__*",
+          ...privatePaths.flatMap((path) => [`Read(${path})`, `Edit(${path})`]),
+        ],
+        settings: {
+          autoMemoryEnabled: false,
+          permissions: {
+            ask: editTools,
+            blockReadsOutsideWorkingDirectories: true,
+            blockWritesOutsideWorkingDirectories: true,
+          },
+        },
+        canUseTool,
+      },
+    });
+    for await (const message of messages) {
+      if (message.type === "system" && message.subtype === "init") {
+        rememberSession(message.session_id);
+      } else if (message.type === "system" && message.subtype === "mirror_error") {
+        mirrorFailed = true;
+      } else if (message.type === "stream_event") {
+        const event = message.event;
+        if (event.type === "message_start") {
+          streamedMessage = event.message.id;
+          unfinishedTextIds.length = 0;
+        } else if (event.type === "content_block_start" && event.content_block.type === "text") {
+          const id = `stream:${streamedMessage}:${event.index}`;
+          unfinishedTextIds.push(id);
+          putText(id, event.content_block.text);
+        } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+          update({ type: "delta", id: `stream:${streamedMessage}:${event.index}`, text: event.delta.text });
+        }
+      } else if (message.type === "assistant") {
+        if (message.error) lastApiError = assistantErrors[message.error] ?? message.error;
+        for (const [index, block] of message.message.content.entries()) {
+          if (block.type === "text") {
+            const streamedId = message.message.id === streamedMessage ? unfinishedTextIds.shift() : undefined;
+            putText(streamedId ?? `message:${message.uuid}:${index}`, block.text);
+          } else if (block.type === "tool_use") {
+            const tool: ToolPart = {
+              kind: "tool", id: block.id, name: block.name, status: "running",
+              input: clipToolDetails(JSON.stringify(block.input, null, 2)),
+            };
+            tools.set(block.id, tool);
+            update({ type: "part", part: tool });
+          }
+        }
+      } else if (message.type === "user" && Array.isArray(message.message.content)) {
+        for (const block of message.message.content) {
+          if (block.type !== "tool_result") continue;
+          const original = tools.get(block.tool_use_id);
+          if (!original) continue;
+          const output = typeof block.content === "string"
+            ? block.content
+            : (block.content ?? []).map((item) => item.type === "text" ? item.text : "[非文本内容]").join("\n");
+          update({
+            type: "part",
+            part: { ...original, status: block.is_error ? "failed" : "done", output: clipToolDetails(output) },
+          });
+        }
+      } else if (message.type === "result") {
+        rememberSession(message.session_id);
+        if (runtime.claudePricing) turn.costUsd = message.total_cost_usd;
+        if (message.subtype === "success" && !message.is_error) {
+          if (message.result && !turn.parts.some((part) => part.kind === "text" && part.text)) {
+            putText(`result:${message.uuid}`, message.result);
+          }
+          turn.status = "complete";
+        } else {
+          const detail = message.subtype === "success" ? message.result : message.errors.join("\n");
+          turn.status = "error";
+          turn.error = message.subtype === "error_max_turns"
+            ? "本轮达到执行步数上限。可以在同一任务中发消息继续。"
+            : safeError(lastApiError || detail || "Agent 未能完成这项任务。", runtime.secret);
+        }
+        closeInput();
+      }
+    }
+    if (turn.status === "running") throw new Error("Agent 连接提前关闭，未返回执行结果。");
+    if (mirrorFailed && turn.status === "complete") {
+      turn.status = "error";
+      turn.error = "本轮已执行，但 SDK 会话未完整写入 SQLite，续聊时可能缺少部分上下文。";
+    }
+  } catch (error) {
+    if (!abortController.signal.aborted && turn.status === "running") {
+      turn.status = "error";
+      turn.error = safeError(lastApiError ?? (error instanceof Error ? error.message : String(error)), runtime.secret);
+    }
+  } finally {
+    closeInput();
+    messages?.close();
+    await rm(configDir, { recursive: true, force: true }).catch((error) => console.error("无法清理 SDK 临时目录", error));
+  }
+}
