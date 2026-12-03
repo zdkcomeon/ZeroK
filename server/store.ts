@@ -45,8 +45,8 @@ export async function openThreadStore(database: DatabaseSync, appRoot: string, w
   const insertLegacy = database.prepare(`${insertSql} ON CONFLICT(workspace, id) DO NOTHING`);
   const upsert = database.prepare(`${insertSql} ON CONFLICT(workspace, id) DO UPDATE SET
     title = excluded.title, status = excluded.status, updated_at = excluded.updated_at,
-    sdk_session_id = excluded.sdk_session_id, turns = excluded.turns, archived = excluded.archived
-    WHERE threads.agent = excluded.agent`);
+    agent = excluded.agent, sdk_session_id = excluded.sdk_session_id, turns = excluded.turns,
+    archived = excluded.archived`);
   const setArchived = database.prepare(`UPDATE threads SET archived = ?, updated_at = ? WHERE workspace = ? AND id = ?`);
   const removeSql = database.prepare(`DELETE FROM threads WHERE workspace = ? AND id = ?`);
 
@@ -66,7 +66,9 @@ export async function openThreadStore(database: DatabaseSync, appRoot: string, w
       if (!file.endsWith(".json") || !uuidPattern.test(id)) continue;
       try {
         const thread: StoredThread = JSON.parse(await readFile(join(legacyDir, file), "utf8"));
-        if (thread.id === id && Array.isArray(thread.turns)) legacyThreads.push(thread);
+        if (thread.id !== id || !Array.isArray(thread.turns)) continue;
+        if (thread.agent === "codex") continue;
+        legacyThreads.push(thread);
       } catch (error) {
         const details = error instanceof SyntaxError ? new SyntaxError("Legacy task contains invalid JSON.") : error;
         console.error(`Workspace history could not read a legacy task workspaceId=${workspaceId} threadId=${id} elapsedMs=${Date.now() - startedAt}`, details);
@@ -103,9 +105,7 @@ export async function openThreadStore(database: DatabaseSync, appRoot: string, w
       return list.all(workspaceId, workspace, archived ? 1 : 0).map((row) => toSummary(row as Record<string, unknown>));
     },
     save(thread: StoredThread) {
-      if (Number(upsert.run(...values({ ...thread, archived: Boolean(thread.archived) })).changes) !== 1) {
-        throw new Error("Task is stored with a different agent framework.");
-      }
+      upsert.run(...values({ ...thread, agent: "claude", archived: Boolean(thread.archived) }));
     },
     archive(ids: string[], archived: boolean) {
       const updated: ThreadSummary[] = [];

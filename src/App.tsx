@@ -3,7 +3,7 @@ import {
   PanelLeft, X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { agentModes, type Agent, type Mode } from "../shared/protocol";
+import { availableModes, type Mode } from "../shared/protocol";
 import { providerIsReady, type ProviderProfile } from "../shared/providers";
 import { Composer } from "./Composer";
 import { SettingsPanel, type SettingsSection } from "./SettingsPanel";
@@ -14,7 +14,7 @@ import { Sidebar, WorkspaceDialog, WorkspaceDropdown } from "./WorkspaceChrome";
 import { useWorkspace } from "./useWorkspace";
 
 const mobileQuery = "(max-width: 820px)";
-type ComposerPreference = { agent?: Agent; providerId?: string; model?: string; mode?: Mode };
+type ComposerPreference = { providerId?: string; model?: string; mode?: Mode };
 
 const ideas = [
   {
@@ -49,24 +49,22 @@ function App() {
   const lastTurn = thread?.turns.at(-1);
   const summary = summaries.find((task) => task.id === selectedId);
   const preference = settings[draftId];
-  const agent = selectedId ? thread?.agent ?? summary?.agent ?? "claude" : preference?.agent ?? "claude";
-  const usesClaude = agent === "claude";
-  const lastProviderId = usesClaude && lastTurn ? lastTurn.providerId : undefined;
+  const lastProviderId = lastTurn?.providerId;
   const preferredProviderId = preference?.providerId ?? lastProviderId;
   const provider = preferredProviderId
     ? providers.find(({ id }) => id === preferredProviderId)
     : providers.find(providerIsReady) ?? providers[0];
   const preferredModel = preference?.model ?? (provider?.id === lastProviderId ? lastTurn?.model : undefined);
   const model = provider && preferredModel && provider.models.includes(preferredModel) ? preferredModel : provider?.models[0] ?? "";
-  const availableModes = agentModes[agent];
   const preferredMode = preference?.mode ?? lastTurn?.mode;
-  const mode = preferredMode && availableModes.includes(preferredMode) ? preferredMode : availableModes[0];
+  const mode = preferredMode && (availableModes as readonly Mode[]).includes(preferredMode)
+    ? preferredMode
+    : availableModes[0];
   const ownRun = active && active.workspaceId === workspace?.id
     && (active.threadId === selectedId || (!selectedId && !active.ready)) ? active : null;
   const title = thread?.title ?? summary?.title ?? (selectedId ? "任务详情" : "新建任务");
   const providerReady = provider ? providerIsReady(provider) : false;
   const connectionLabel = connectionError ? "服务未连接" : !workspace ? "连接本地服务"
-    : !usesClaude ? "Codex · 本机配置"
     : !provider ? "请添加提供商" : providerReady ? provider.name : `${provider.name}（待配置）`;
 
   useEffect(() => {
@@ -141,31 +139,28 @@ function App() {
   }
 
   function chooseProvider(next: ProviderProfile) {
-    if (usesClaude) selectProvider(next.id);
-    else setPreference({ agent: "claude", mode: undefined, providerId: next.id, model: next.models[0] });
+    selectProvider(next.id);
     setPanel(null);
     requestAnimationFrame(() => field.current?.focus());
   }
 
   function send() {
-    if (usesClaude && !provider) return;
-    const options = usesClaude ? { providerId: provider?.id, model } : {};
-    void state.send({ prompt: draft.trim(), agent, mode, ...options }, () => {
+    if (!provider) return;
+    void state.send({ prompt: draft.trim(), mode, providerId: provider.id, model }, () => {
       setDrafts((current) => current[draftId] === draft ? { ...current, [draftId]: "" } : current);
     });
   }
 
   const composer = (
-    <Composer value={draft} onChange={setDraft} onSend={send} agent={agent} setAgent={(agent) => setPreference({ agent, mode: undefined })}
+    <Composer value={draft} onChange={setDraft} onSend={send}
       providers={providers} provider={provider} setProvider={selectProvider}
       model={model} setModel={(model) => setPreference({ model })}
       mode={mode} setMode={(mode) => setPreference({ mode })} branch={workspace?.branch}
       workspaceId={workspace?.id} threadId={selectedId} followUp={Boolean(selectedId)} field={field}
       running={Boolean(ownRun)} stopAvailable={Boolean(ownRun?.ready)} stopping={Boolean(ownRun?.stopping)}
-      disabled={Boolean((active && !ownRun) || connectionError || !workspace || (usesClaude && (!provider || !model)))}
+      disabled={Boolean((active && !ownRun) || connectionError || !workspace || !provider || !model)}
       onStop={() => { if (ownRun) void state.stop(ownRun.turnId); }} />
   );
-  const writeNote = mode === "write" && <p className="busy-note">Codex 可在当前工作区写入文件，无需逐次审批。</p>;
   const noticeBanner = notice && (
     <div className="notice" role="alert">
       <CircleAlert size={16} /><span>{notice}</span>
@@ -218,7 +213,6 @@ function App() {
                 <button type="button" className="text-button" onClick={state.refresh}>重试</button></div>}
               {composer}
               {active && !ownRun && <p className="busy-note" role="status">另一项任务正在运行，结束后可发送。</p>}
-              {writeNote}
               <div className="ideas" role="group" aria-label="任务模板">
                 {ideas.map(({ title, icon: Icon, prompt }) => (
                   <button key={title} className="idea" type="button" onClick={() => { setDraft(prompt); field.current?.focus(); }}>
@@ -242,11 +236,10 @@ function App() {
                 <div className="thread-composer-inner">
                   {noticeBanner}
                   {active && !ownRun && <p className="busy-note" role="status">另一项任务正在运行，结束后可发送。</p>}
-                  {usesClaude && workspace && !provider && preferredProviderId && <p className="busy-note">该任务之前使用的提供商已不可选，请重新选择。</p>}
-                  {usesClaude && provider && lastProviderId && provider.id !== lastProviderId && (
+                  {workspace && !provider && preferredProviderId && <p className="busy-note">该任务之前使用的提供商已不可选，请重新选择。</p>}
+                  {provider && lastProviderId && provider.id !== lastProviderId && (
                     <p className="busy-note">下一轮会将当前会话上下文发送给 {provider.name}。</p>
                   )}
-                  {writeNote}
                   {composer}
                 </div>
               </div>
@@ -255,17 +248,11 @@ function App() {
         )}
 
         <footer className="statusbar">
-          {usesClaude ? (
-            <button type="button" className="connection-button" title="管理模型提供商"
-              onClick={() => { setSettingsSection("providers"); setPanel("settings"); }}>
-              <i className={`status-dot ${connectionError ? "offline" : !workspace ? "" : providerReady ? "online" : "waiting"}`} />
-              <span>{connectionLabel}</span>
-            </button>
-          ) : (
-            <span className="connection-button">
-              <i className={`status-dot ${connectionError ? "offline" : workspace ? "online" : ""}`} /><span>{connectionLabel}</span>
-            </span>
-          )}
+          <button type="button" className="connection-button" title="管理模型提供商"
+            onClick={() => { setSettingsSection("providers"); setPanel("settings"); }}>
+            <i className={`status-dot ${connectionError ? "offline" : !workspace ? "" : providerReady ? "online" : "waiting"}`} />
+            <span>{connectionLabel}</span>
+          </button>
           <span className="keyboard-help"><kbd>Enter</kbd> 发送 <span className="footer-dot">·</span> <kbd>Shift + Enter</kbd> 换行</span>
         </footer>
       </main>
@@ -279,7 +266,7 @@ function App() {
         close={() => setPanel((current) => current === "settings" ? null : current)}
         providers={providers}
         selectedProviderId={provider?.id}
-        chooseProvider={!selectedId || usesClaude ? chooseProvider : undefined}
+        chooseProvider={chooseProvider}
         saveProvider={state.saveProvider}
         removeProvider={state.removeProvider}
         workspaces={workspaces}

@@ -49,6 +49,12 @@ export function openDatabase(dataRoot: string) {
   if (!threadColumns.some(({ name }) => name === "archived")) {
     database.exec("ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))");
   }
+
+  // Codex SDK 已移除：一次性清掉历史 Codex 任务。
+  const removed = database.prepare("DELETE FROM threads WHERE agent = 'codex'").run();
+  if (Number(removed.changes) > 0) {
+    console.info(`database.purged_codex_threads count=${removed.changes}`);
+  }
   return database;
 }
 

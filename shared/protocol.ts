@@ -1,23 +1,17 @@
-export const agents = {
-  claude: "Claude Agent",
-  codex: "Codex",
-};
-
 export const modes = {
   review: "需要审批",
   read: "只读模式",
+  /** 旧 Codex 任务可能仍存此值；新任务不再提供。 */
   write: "允许工作区写入",
 };
 export const maxPromptLength = 32_000;
 
-export type Agent = keyof typeof agents;
+/** 可选工具权限；新任务仅使用 review / read。 */
 export type Mode = keyof typeof modes;
 export type TurnStatus = "running" | "complete" | "stopped" | "error";
 
-export const agentModes: Record<Agent, readonly Mode[]> = {
-  claude: ["review", "read"],
-  codex: ["read", "write"],
-};
+/** Claude Agent SDK 可用的工具权限。 */
+export const availableModes = ["review", "read"] as const satisfies readonly Mode[];
 
 /** 已登记的本机项目工作区。 */
 export interface Workspace {
@@ -77,8 +71,11 @@ export interface ThreadSummary {
   id: string;
   /** `workspaceId` 是任务所属的工作区 UUID。 */
   workspaceId: string;
-  /** `agent` 是任务使用的执行框架。旧任务缺省时使用 claude。 */
-  agent?: Agent;
+  /**
+   * `agent` 为历史字段：旧任务可能为 claude / codex。
+   * 现行运行时一律走 Claude Agent SDK，可忽略。
+   */
+  agent?: string;
   /** `title` 是任务的显示标题。 */
   title: string;
   /** `updatedAt` 是最近更新时间，使用 Unix 时间戳，单位为毫秒。 */
@@ -129,13 +126,11 @@ export interface CreateTurnRequest {
   id: string;
   /** `prompt` 必填，去除两端空白后最多 32000 个字符。 */
   prompt: string;
-  /** `agent` 可选，claude 或 codex，缺省时使用 claude；续聊应沿用任务的框架。 */
-  agent?: Agent;
-  /** `providerId` 仅用于 Claude，缺省时使用内置 Anthropic 提供商。 */
-  providerId?: string;
-  /** `model` 是 Claude 提供商支持的模型 ID，Claude 任务必填；Codex 使用本地模型配置。 */
-  model?: string;
-  /** `mode` 必填，Claude 支持 review 和 read，Codex 支持 read 和 write。 */
+  /** `providerId` 是模型提供商 ID。 */
+  providerId: string;
+  /** `model` 是提供商支持的模型 ID。 */
+  model: string;
+  /** `mode` 必填，可取 review 或 read。 */
   mode: Mode;
 }
 
@@ -145,13 +140,13 @@ export interface Turn {
   id: string;
   /** `prompt` 是用户提交的任务内容。 */
   prompt: string;
-  /** `model` 是所用模型的 ID，Codex 使用本地配置且模型未知时可为空。 */
+  /** `model` 是所用模型的 ID。 */
   model: string;
-  /** `providerId` 是 Claude 提供商 ID，旧任务和 Codex 任务可能省略。 */
+  /** `providerId` 是提供商 ID，旧任务可能省略。 */
   providerId?: string;
   /** `providerName` 是该轮发送时的提供商名称，未记录时省略。 */
   providerName?: string;
-  /** `mode` 是该轮工具权限，可取 review、read 或 write。 */
+  /** `mode` 是该轮工具权限，可取 review、read；旧任务可能为 write。 */
   mode: Mode;
   /** `startedAt` 是开始时间，使用毫秒 Unix 时间戳。 */
   startedAt: number;

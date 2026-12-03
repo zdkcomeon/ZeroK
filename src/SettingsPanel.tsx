@@ -3,7 +3,7 @@ import {
   SlidersHorizontal, UserRound, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { agents, type Agent, type ThreadSummary, type Workspace } from "../shared/protocol";
+import { type ThreadSummary, type Workspace } from "../shared/protocol";
 import type { ProviderInput, ProviderProfile } from "../shared/providers";
 import { McpSettingsSection, SkillsSettingsSection } from "./ExtensionsSettings";
 import { ProvidersSettingsSection } from "./ProviderSettings";
@@ -89,7 +89,6 @@ export function SettingsPanel({
   const [section, setSection] = useState<SettingsSection>(initialSection ?? "appearance");
   const [query, setQuery] = useState("");
   const [archiveQuery, setArchiveQuery] = useState("");
-  const [agentFilter, setAgentFilter] = useState<"all" | Agent>("all");
   const [projectFilter, setProjectFilter] = useState("all");
   const [archivedByWorkspace, setArchivedByWorkspace] = useState<Record<string, ThreadSummary[]>>({});
   const [archiveLoading, setArchiveLoading] = useState(false);
@@ -111,7 +110,6 @@ export function SettingsPanel({
     setQuery("");
     setSection(initialSection ?? "appearance");
     setArchiveQuery("");
-    setAgentFilter("all");
     setProjectFilter("all");
     setGroupMenuId(null);
   }, [open, initialSection]);
@@ -207,13 +205,12 @@ export function SettingsPanel({
       .filter((workspace) => projectFilter === "all" || workspace.id === projectFilter)
       .map((workspace) => {
         const tasks = (archivedByWorkspace[workspace.id] ?? [])
-          .filter((task) => (agentFilter === "all" || (task.agent ?? "claude") === agentFilter)
-            && (!needle || task.title.toLowerCase().includes(needle)))
+          .filter((task) => !needle || task.title.toLowerCase().includes(needle))
           .sort((a, b) => b.updatedAt - a.updatedAt);
         return { workspace, tasks };
       })
       .filter(({ tasks }) => tasks.length > 0);
-  }, [workspaces, archivedByWorkspace, archiveQuery, agentFilter, projectFilter]);
+  }, [workspaces, archivedByWorkspace, archiveQuery, projectFilter]);
 
   function change(patch: Partial<AppPreferences>) {
     setPreferences(updatePreferences(patch));
@@ -487,13 +484,6 @@ export function SettingsPanel({
                   aria-label="搜索已归档的聊天"
                 />
               </label>
-              <select aria-label="按执行框架筛选" value={agentFilter}
-                onChange={(event) => setAgentFilter(event.target.value as "all" | Agent)}>
-                <option value="all">全部聊天</option>
-                {(Object.keys(agents) as Agent[]).map((id) => (
-                  <option key={id} value={id}>{agents[id]}</option>
-                ))}
-              </select>
               <select aria-label="按项目筛选" value={projectFilter}
                 onChange={(event) => setProjectFilter(event.target.value)}>
                 <option value="all">所有项目</option>
@@ -513,7 +503,7 @@ export function SettingsPanel({
             ) : archiveGroups.length === 0 ? (
               <div className="archived-empty">
                 <Archive size={18} />
-                <span>{archiveQuery.trim() || projectFilter !== "all" || agentFilter !== "all" ? "没有匹配的已归档聊天" : "还没有已归档的聊天"}</span>
+                <span>{archiveQuery.trim() || projectFilter !== "all" ? "没有匹配的已归档聊天" : "还没有已归档的聊天"}</span>
               </div>
             ) : archiveGroups.map(({ workspace, tasks }) => (
               <div className="archived-group" key={workspace.id}>

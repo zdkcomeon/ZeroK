@@ -15,7 +15,6 @@
 | `.zerok/auth.json` | 密钥：提供商 API Key 等，文件权限 `0600`，禁止写入 `config.toml` |
 | `.zerok/mcp.json` | MCP 服务器列表（名称、传输方式、命令/URL、启用状态），文件权限 `0600` |
 | `.zerok/skills.json` | Skills 启用方式（all/selected/none）与自定义技能列表，文件权限 `0600` |
-| `.zerok/codex-home/` | Codex 运行时隔离目录（`CODEX_HOME`）：配置、会话、技能链接；不写用户 `~/.codex` |
 | `.zerok/zerok.sqlite` | 工作区登记、任务/会话历史等结构化数据 |
 
 数据根目录由 `ZEROK_DATA_DIR` 决定；未设置时开发模式用项目旁 `.zerok/`，桌面端用 Application Support 下的数据目录。读写配置统一走 `server/user-config.ts`（或同等封装），不要另起一套路径。
@@ -48,5 +47,6 @@
 - 上下文用量类型：`shared/context-usage.ts`；估算实现：`server/context-usage.ts`；面板：`src/ContextUsage.tsx`
 - MCP 扫描实现：`server/mcp-discover.ts`（Cursor / Claude Desktop / Claude Code / VS Code / Copilot / Windsurf）
 - Skills 扫描实现：`server/skills-discover.ts`（Claude Code / Cursor / Agents / Codex / Cherry Studio）
-- 产品身份提示：`server/zerok-identity.ts`（Claude `systemPrompt.append`；Codex 写入隔离 `AGENTS.md` + `CODEX_HOME`）
+- 产品身份提示：`server/zerok-identity.ts`（经 Claude Agent SDK `systemPrompt.append` 注入）
+- 运行时：仅 Claude Agent SDK（`server/agent.ts`）；已移除 Codex SDK
 - 前端缓存与应用：`src/theme.ts`、`src/profile.ts`、设置页 `src/SettingsPanel.tsx`、`src/ExtensionsSettings.tsx`

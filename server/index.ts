@@ -5,9 +5,8 @@ import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express, { type ErrorRequestHandler, type Response } from "express";
-import { agentModes, agents, maxPromptLength, modes, type Agent, type Mode, type StreamEvent, type Turn } from "../shared/protocol";
+import { availableModes, maxPromptLength, modes, type Mode, type StreamEvent, type Turn } from "../shared/protocol";
 import { runAgent, safeError } from "./agent";
-import { runCodexAgent } from "./codex-agent";
 import { buildContextUsage } from "./context-usage";
 import { openDatabase } from "./database";
 import { createInteractions, readDecision } from "./interactions";
@@ -427,8 +426,8 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   if (!uuidPattern.test(threadId)
     || typeof body.id !== "string" || !uuidPattern.test(body.id)
     || !prompt || prompt.length > maxPromptLength
-    || (body.agent !== undefined && (typeof body.agent !== "string" || !Object.hasOwn(agents, body.agent)))
-    || typeof body.mode !== "string" || !Object.hasOwn(modes, body.mode)) {
+    || typeof body.mode !== "string" || !Object.hasOwn(modes, body.mode)
+    || !availableModes.includes(body.mode as (typeof availableModes)[number])) {
     res.status(400).json({ error: "任务参数无效，请检查输入后重试。" });
     return;
   }
@@ -452,42 +451,27 @@ api.post("/threads/:threadId/turns", async (req, res) => {
     return;
   }
   const previous = store.get(threadId);
-  const agent: Agent = body.agent ?? previous?.agent ?? "claude";
   const mode: Mode = body.mode;
-  if (previous && agent !== (previous.agent ?? "claude")) {
-    res.status(409).json({ error: "这项任务已绑定 Agent 框架。请选择相同框架，或新建任务。" });
-    return;
-  }
-  if (!agentModes[agent].includes(mode)) {
-    res.status(400).json({ error: "这个 Agent 框架不支持所选的执行权限。" });
-    return;
-  }
   if (previous?.turns.some((turn) => turn.id === body.id)) {
     res.status(409).json({ error: "这条消息已发送，请刷新任务记录。" });
     return;
   }
 
-  let runtime: ReturnType<typeof providerRuntime> | undefined;
-  let model = "";
-  let providerInfo: Pick<Turn, "providerId" | "providerName"> = {};
-  if (agent === "claude") {
-    const providerId = typeof body.providerId === "string" ? body.providerId : "";
-    const provider = providerId ? providerStore.get(providerId) : undefined;
-    if (!providerId || typeof body.model !== "string" || !provider || !provider.models.includes(body.model)) {
-      res.status(400).json({ error: "找不到该提供商或模型，请先在设置中添加并选择。" });
-      return;
-    }
-    if (provider.auth !== "none" && !provider.apiKey) {
-      res.status(503).json({ error: "该提供商缺少 API 密钥，请在「模型提供商」中完成配置。" });
-      return;
-    }
-    model = body.model;
-    providerInfo = { providerId, providerName: provider.name };
-    runtime = providerRuntime(provider, model);
+  const providerId = typeof body.providerId === "string" ? body.providerId : "";
+  const provider = providerId ? providerStore.get(providerId) : undefined;
+  if (!providerId || typeof body.model !== "string" || !provider || !provider.models.includes(body.model)) {
+    res.status(400).json({ error: "找不到该提供商或模型，请先在设置中添加并选择。" });
+    return;
   }
+  if (provider.auth !== "none" && !provider.apiKey) {
+    res.status(503).json({ error: "该提供商缺少 API 密钥，请在「模型提供商」中完成配置。" });
+    return;
+  }
+  const model = body.model;
+  const runtime = providerRuntime(provider, model);
   const now = Date.now();
   const turn: Turn = {
-    id: body.id, prompt, model, mode, ...providerInfo,
+    id: body.id, prompt, model, mode, providerId, providerName: provider.name,
     startedAt: now, status: "running", parts: [],
   };
   const firstLine = prompt.split(/\r?\n/, 1)[0];
@@ -495,7 +479,7 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   const thread: StoredThread = {
     id: threadId,
     workspaceId: workspace.id,
-    agent,
+    agent: "claude",
     title: previous?.title ?? (titleChars.length > 50 ? `${titleChars.slice(0, 50).join("")}…` : firstLine),
     sdkSessionId: previous?.sdkSessionId,
     archived: false,
@@ -526,34 +510,26 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   res.flushHeaders();
   emit({ type: "start", thread: publicThread(thread) });
   const heartbeat = setInterval(() => emit({ type: "ping" }), 15_000);
-  console.info(`Task started its agent run ${taskLog} agent=${agent} mode=${turn.mode} promptLength=${prompt.length} elapsedMs=${Date.now() - now}`);
-  const runOptions = { workspace: workspace.path, thread, turn, emit, saveSession: () => store.save(thread) };
+  console.info(`Task started its agent run ${taskLog} mode=${turn.mode} promptLength=${prompt.length} elapsedMs=${Date.now() - now}`);
   try {
-    if (runtime) {
-      await runAgent({
-        ...runOptions,
-        runtime,
-        sessionStore,
-        abortController: controller,
-        canUseTool: interactions.canUseTool,
-        mcpServers: readMcpConfig(dataRoot).servers,
-        skills: readSkillsConfig(dataRoot),
-      });
-    } else {
-      await runCodexAgent({
-        ...runOptions,
-        signal: controller.signal,
-        dataRoot,
-        mcpServers: readMcpConfig(dataRoot).servers,
-        skills: readSkillsConfig(dataRoot),
-      });
-    }
+    await runAgent({
+      workspace: workspace.path,
+      thread,
+      turn,
+      emit,
+      saveSession: () => store.save(thread),
+      runtime,
+      sessionStore,
+      abortController: controller,
+      canUseTool: interactions.canUseTool,
+      mcpServers: readMcpConfig(dataRoot).servers,
+      skills: readSkillsConfig(dataRoot),
+    });
   } catch (error) {
     turn.status = "error";
-    turn.error = agent === "codex" ? "Codex 未能启动。请检查本机 Codex 安装和配置。"
-      : safeError(error instanceof Error ? error.message : String(error), runtime?.secret);
+    turn.error = safeError(error instanceof Error ? error.message : String(error), runtime.secret);
     if (!controller.signal.aborted) {
-      console.error(`Task agent run failed ${taskLog} agent=${agent} elapsedMs=${Date.now() - now}`, new Error("Agent execution failed."));
+      console.error(`Task agent run failed ${taskLog} elapsedMs=${Date.now() - now}`, new Error("Agent execution failed."));
     }
   } finally {
     clearInterval(heartbeat);

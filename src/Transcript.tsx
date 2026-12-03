@@ -310,11 +310,10 @@ function InteractionCard({ interaction, respond }: InteractionCardProps) {
 }
 
 function TurnBody({
-  turn, running, agent, interactions, respond,
+  turn, running, interactions, respond,
 }: {
   turn: Turn;
   running: boolean;
-  agent: string;
   interactions: Interaction[];
   respond: (id: string, decision: Decision) => Promise<void>;
 }) {
@@ -327,13 +326,12 @@ function TurnBody({
           {turn.status === "stopped" && "已停止"}
           {turn.status === "error" && "本轮结束"}
           {turn.elapsedMs !== undefined && <span>用时 {formatSeconds(turn.elapsedMs)} 秒</span>}
-          {agent === "claude" && (
+          {(turn.providerId || turn.model) && (
             <span>
               {turn.providerName ? `${turn.providerName} · ` : ""}
               {modelLabel(turn.providerId ?? "", turn.model)}
             </span>
           )}
-          {agent !== "claude" && turn.model && <span>{turn.model}</span>}
           {turn.costUsd !== undefined && turn.costUsd > 0 && <span>${turn.costUsd.toFixed(4)}</span>}
         </div>
       )}
@@ -363,7 +361,6 @@ interface TranscriptProps {
 }
 
 export function Transcript({ thread, active, respond }: TranscriptProps) {
-  const agent = thread.agent ?? "claude";
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   useLayoutEffect(() => {
@@ -390,7 +387,6 @@ export function Transcript({ thread, active, respond }: TranscriptProps) {
                 <TurnBody
                   turn={turn}
                   running={running}
-                  agent={agent}
                   interactions={interactions}
                   respond={(id, decision) => respond(turn.id, id, decision)}
                 />
