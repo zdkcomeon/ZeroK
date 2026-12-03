@@ -39,6 +39,20 @@ export interface RegisterWorkspaceRequest {
   path: string;
 }
 
+/** 批量移除已登记工作区的 JSON 请求。 */
+export interface RemoveWorkspacesRequest {
+  /** `ids` 为要移除的工作区 UUID 数组，至少一个。移除后会删除对应任务记录；若全部移除，会重新登记默认工作区。 */
+  ids: string[];
+}
+
+/** 批量移除工作区后的 JSON 响应。 */
+export interface RemoveWorkspacesResponse {
+  /** `removed` 为实际已移除的工作区 UUID。 */
+  removed: string[];
+  /** `workspaces` 为移除后仍登记的工作区列表。 */
+  workspaces: Workspace[];
+}
+
 /** 本机目录选择器返回的目录列表。 */
 export interface DirectoryListing {
   /** `path` 为当前浏览目录的绝对路径。 */
@@ -73,6 +87,24 @@ export interface ThreadSummary {
   updatedAt: number;
   /** `status` 是最近一轮的状态，可取 running、complete、stopped 或 error。 */
   status: TurnStatus;
+  /** `archived` 为 true 时表示任务已归档，默认列表不返回。 */
+  archived?: boolean;
+}
+
+/** 批量归档或取消归档任务的 JSON 请求。 */
+export interface ArchiveThreadsRequest {
+  /** `ids` 为任务 UUID 数组，至少一个。 */
+  ids: string[];
+  /** `archived` 为 true 时归档，为 false 时恢复到任务列表。 */
+  archived: boolean;
+}
+
+/** 批量归档或取消归档后的 JSON 响应。 */
+export interface ArchiveThreadsResponse {
+  /** `updated` 为实际已更新的任务 UUID。 */
+  updated: string[];
+  /** `threads` 为更新后的任务摘要。 */
+  threads: ThreadSummary[];
 }
 
 /** 包含任务摘要和已有对话的 JSON 任务详情。 */
@@ -179,6 +211,6 @@ export function updateParts(parts: Part[], update: PartUpdate): Part[] {
   return parts.map((part) => part.id === update.part.id ? update.part : part);
 }
 
-export function summarize({ id, workspaceId, title, updatedAt, status, agent }: Thread): ThreadSummary {
-  return { id, workspaceId, title, updatedAt, status, agent };
+export function summarize({ id, workspaceId, title, updatedAt, status, agent, archived }: Thread): ThreadSummary {
+  return { id, workspaceId, title, updatedAt, status, agent, archived: Boolean(archived) };
 }

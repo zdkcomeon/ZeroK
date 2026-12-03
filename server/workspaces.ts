@@ -63,24 +63,48 @@ export function openWorkspaceStore(database: DatabaseSync, defaultPath: string) 
   const insert = database.prepare("INSERT INTO workspaces (id, path) VALUES (?, ?) ON CONFLICT(path) DO NOTHING");
   const byPath = database.prepare("SELECT id, path FROM workspaces WHERE path = ?");
   const byId = database.prepare("SELECT id, path FROM workspaces WHERE id = ?");
-  const list = database.prepare("SELECT id, path FROM workspaces ORDER BY path <> ?, rowid");
+  const listSql = database.prepare("SELECT id, path FROM workspaces ORDER BY path <> ?, rowid");
+  const removeWorkspace = database.prepare("DELETE FROM workspaces WHERE id = ?");
+  const removeThreads = database.prepare("DELETE FROM threads WHERE workspace = ?");
 
   function register(path: string) {
     insert.run(randomUUID(), path);
     return byPath.get(path) as RegisteredWorkspace;
   }
 
-  const defaultWorkspace = register(defaultPath);
+  function list() {
+    return listSql.all(defaultPath) as RegisteredWorkspace[];
+  }
+
+  let defaultWorkspace = register(defaultPath);
   const previous = database.prepare("SELECT DISTINCT workspace FROM threads WHERE workspace NOT IN (SELECT path FROM workspaces)").all();
   for (const { workspace } of previous) {
     register(String(workspace));
   }
 
   return {
-    defaultWorkspace,
+    get defaultWorkspace() {
+      return defaultWorkspace;
+    },
     register,
     get: (id: string) => byId.get(id) as RegisteredWorkspace | undefined,
-    list: () => list.all(defaultPath) as RegisteredWorkspace[],
+    list,
+    remove(ids: string[]) {
+      const removed: RegisteredWorkspace[] = [];
+      for (const id of ids) {
+        const workspace = byId.get(id) as RegisteredWorkspace | undefined;
+        if (!workspace) continue;
+        removeThreads.run(workspace.path);
+        removeWorkspace.run(id);
+        removed.push(workspace);
+      }
+      if (removed.length === 0) return removed;
+      if (!byId.get(defaultWorkspace.id)) {
+        defaultWorkspace = list()[0] ?? register(defaultPath);
+      }
+      if (list().length === 0) defaultWorkspace = register(defaultPath);
+      return removed;
+    },
   };
 }
 

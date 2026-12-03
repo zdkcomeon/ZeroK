@@ -26,9 +26,10 @@ export function openDatabase(dataRoot: string) {
       agent TEXT NOT NULL DEFAULT 'claude' CHECK (agent IN ('claude', 'codex')),
       sdk_session_id TEXT,
       turns TEXT NOT NULL,
+      archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
       PRIMARY KEY (workspace, id)
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS thread_history ON threads (workspace, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS thread_history ON threads (workspace, archived, updated_at DESC);
 
     CREATE TABLE IF NOT EXISTS sdk_transcript (
       seq INTEGER PRIMARY KEY,
@@ -41,8 +42,12 @@ export function openDatabase(dataRoot: string) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS sdk_transcript_order ON sdk_transcript (project_key, session_id, subpath, seq);
   `);
-  if (!database.prepare("PRAGMA table_info(threads)").all().some(({ name }) => name === "agent")) {
+  const threadColumns = database.prepare("PRAGMA table_info(threads)").all() as { name: string }[];
+  if (!threadColumns.some(({ name }) => name === "agent")) {
     database.exec("ALTER TABLE threads ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude' CHECK (agent IN ('claude', 'codex'))");
+  }
+  if (!threadColumns.some(({ name }) => name === "archived")) {
+    database.exec("ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))");
   }
   return database;
 }

@@ -1,6 +1,6 @@
 import {
-  ArrowUp, BookOpen, Cable, Check, ChevronRight, CircleAlert, Command, Copy, ExternalLink, Folder, FolderOpen, HardDrive,
-  MessageSquare, PanelLeft, Plus, Search, SunMoon, X,
+  Archive, ArchiveRestore, ArrowUp, BookOpen, Cable, Check, ChevronRight, CircleAlert, Command, Copy, ExternalLink,
+  Folder, FolderOpen, HardDrive, MessageSquare, PanelLeft, Plus, Search, Square, SquareCheck, SunMoon, Trash2, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DirectoryListing, ThreadSummary, Workspace } from "../shared/protocol";
@@ -59,6 +59,9 @@ interface SidebarProps {
   tasks: ThreadSummary[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  showArchived: boolean;
+  setShowArchived: (next: boolean) => void;
+  archiveThreads: (ids: string[], archived: boolean) => Promise<void>;
 }
 
 const timeFormatter = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -71,10 +74,12 @@ function taskDate(timestamp: number) {
 
 export function Sidebar(props: SidebarProps) {
   const { workspace, workspaces, error, historyError, historyLoading, open, searchOpen, toggleSearch, onNew, onClose, onWorkspace,
-    onSwitchWorkspace, onProviders, tasks, selectedId, onSelect } = props;
+    onSwitchWorkspace, onProviders, tasks, selectedId, onSelect, showArchived, setShowArchived, archiveThreads } = props;
   const [filter, setFilter] = useState("");
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(null);
+  const [checkedTaskIds, setCheckedTaskIds] = useState<string[]>([]);
+  const [archiveBusy, setArchiveBusy] = useState(false);
   useEffect(() => {
     const systemTheme = matchMedia("(prefers-color-scheme: dark)");
     const update = () => applyTheme(theme);
@@ -92,8 +97,36 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     if (selectedId && workspace?.id) setExpandedWorkspaceId(workspace.id);
   }, [selectedId, workspace?.id]);
+  useEffect(() => {
+    const available = new Set(tasks.map(({ id }) => id));
+    setCheckedTaskIds((current) => current.filter((id) => available.has(id)));
+  }, [tasks]);
+  useEffect(() => {
+    setCheckedTaskIds([]);
+  }, [showArchived, workspace?.id]);
   const query = searchOpen ? filter.trim().toLowerCase() : "";
   const matches = query ? tasks.filter((task) => task.title.toLowerCase().includes(query)) : tasks;
+  const allTasksChecked = matches.length > 0 && matches.every((task) => checkedTaskIds.includes(task.id));
+
+  function toggleTaskChecked(id: string) {
+    setCheckedTaskIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
+
+  function toggleAllTasks() {
+    setCheckedTaskIds(allTasksChecked ? [] : matches.map((task) => task.id));
+  }
+
+  async function applyArchive(archived: boolean) {
+    if (!checkedTaskIds.length || archiveBusy) return;
+    setArchiveBusy(true);
+    try {
+      await archiveThreads(checkedTaskIds, archived);
+      setCheckedTaskIds([]);
+    } finally {
+      setArchiveBusy(false);
+    }
+  }
+
   return (
     <aside className="sidebar" hidden={!open} aria-label="任务栏">
       <div className="sidebar-brand">
@@ -161,22 +194,52 @@ export function Sidebar(props: SidebarProps) {
       </nav>
       <div className="task-list">
         <div className="task-list-heading">
-          <span>任务记录</span>
+          <span>{showArchived ? "已归档" : "任务记录"}</span>
+          <div className="task-list-actions">
+            <button type="button" className="text-button" disabled={!workspace || archiveBusy}
+              onClick={() => setShowArchived(!showArchived)}>
+              {showArchived ? "返回任务" : "查看归档"}
+            </button>
+          </div>
         </div>
+        {matches.length > 0 && (
+          <div className="task-select-bar">
+            <button type="button" className="text-button" disabled={archiveBusy} onClick={toggleAllTasks}>
+              {allTasksChecked ? "取消全选" : "全选"}
+            </button>
+            <button type="button" className="text-button" disabled={archiveBusy || checkedTaskIds.length === 0}
+              onClick={() => void applyArchive(!showArchived)}>
+              {showArchived
+                ? <><ArchiveRestore size={13} />恢复{checkedTaskIds.length ? ` (${checkedTaskIds.length})` : ""}</>
+                : <><Archive size={13} />归档{checkedTaskIds.length ? ` (${checkedTaskIds.length})` : ""}</>}
+            </button>
+          </div>
+        )}
         {matches.length ? (
           <div className="task-list-items">
-            {matches.map((task) => (
-              <button type="button" key={task.id} className={`task-item${task.id === selectedId ? " is-selected" : ""}`}
-                aria-current={task.id === selectedId ? "page" : undefined} title={task.title} onClick={() => onSelect(task.id)}>
-                {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={15} />}
-                <span className="task-title">{task.title}</span><time dateTime={new Date(task.updatedAt).toISOString()}>{taskDate(task.updatedAt)}</time>
-              </button>
-            ))}
+            {matches.map((task) => {
+              const checked = checkedTaskIds.includes(task.id);
+              return (
+                <div key={task.id} className={`task-row${checked ? " is-checked" : ""}`}>
+                  <button type="button" className="task-check" disabled={archiveBusy || task.status === "running"}
+                    aria-label={checked ? `取消选择 ${task.title}` : `选择 ${task.title}`} aria-pressed={checked}
+                    onClick={() => toggleTaskChecked(task.id)}>
+                    {checked ? <SquareCheck size={15} /> : <Square size={15} />}
+                  </button>
+                  <button type="button" className={`task-item${task.id === selectedId ? " is-selected" : ""}`}
+                    aria-current={task.id === selectedId ? "page" : undefined} title={task.title} onClick={() => onSelect(task.id)}>
+                    {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={15} />}
+                    <span className="task-title">{task.title}</span>
+                    <time dateTime={new Date(task.updatedAt).toISOString()}>{taskDate(task.updatedAt)}</time>
+                  </button>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="tasks-empty">
             <MessageSquare size={15} />
-            <span>{historyError || (query ? "没有匹配的任务" : error ? "任务记录不可用" : "还没有任务")}</span>
+            <span>{historyError || (query ? "没有匹配的任务" : error ? "任务记录不可用" : showArchived ? "还没有归档任务" : "还没有任务")}</span>
           </div>
         )}
       </div>
@@ -214,6 +277,7 @@ interface DialogProps {
   error: string;
   refresh: () => void;
   addWorkspace: (path: string) => Promise<void>;
+  removeWorkspaces: (ids: string[]) => Promise<void>;
   selectWorkspace: (id: string) => void;
 }
 
@@ -238,7 +302,7 @@ export function SidePanel({ open, close, titleId, className = "", children }: {
   );
 }
 
-export function WorkspaceDialog({ open, close, workspace, workspaces, error, refresh, addWorkspace, selectWorkspace }: DialogProps) {
+export function WorkspaceDialog({ open, close, workspace, workspaces, error, refresh, addWorkspace, removeWorkspaces, selectWorkspace }: DialogProps) {
   const [choosing, setChoosing] = useState(false);
   const [requestedPath, setRequestedPath] = useState<string | null>(null);
   const [listing, setListing] = useState<DirectoryListing | null>(null);
@@ -246,6 +310,7 @@ export function WorkspaceDialog({ open, close, workspace, workspaces, error, ref
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [addError, setAddError] = useState("");
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (!open) {
@@ -253,8 +318,14 @@ export function WorkspaceDialog({ open, close, workspace, workspaces, error, ref
       setRequestedPath(null);
       setListing(null);
       setAddError("");
+      setCheckedIds([]);
     }
   }, [open]);
+
+  useEffect(() => {
+    const available = new Set(workspaces.map(({ id }) => id));
+    setCheckedIds((current) => current.filter((id) => available.has(id)));
+  }, [workspaces]);
 
   useEffect(() => {
     if (!open || !choosing) return;
@@ -313,6 +384,30 @@ export function WorkspaceDialog({ open, close, workspace, workspaces, error, ref
     setChoosing(true);
   }
 
+  function toggleChecked(id: string) {
+    setCheckedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  }
+
+  function toggleAll() {
+    setCheckedIds((current) => current.length === workspaces.length ? [] : workspaces.map(({ id }) => id));
+  }
+
+  async function deleteSelected() {
+    if (!checkedIds.length || busy) return;
+    setBusy(true);
+    setAddError("");
+    try {
+      await removeWorkspaces(checkedIds);
+      setCheckedIds([]);
+    } catch (failure) {
+      setAddError(failure instanceof Error ? failure.message : "无法移除工作区，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const allChecked = workspaces.length > 0 && checkedIds.length === workspaces.length;
+
   return (
     <SidePanel open={open} close={close} titleId="workspace-dialog-title">
       <div className="dialog-body">
@@ -322,22 +417,45 @@ export function WorkspaceDialog({ open, close, workspace, workspaces, error, ref
         </header>
         <h2 id="workspace-dialog-title">工作区</h2>
         <section className="dialog-section">
-          <h3><Folder size={16} /> 项目目录</h3>
+          <div className="dialog-section-heading">
+            <h3><Folder size={16} /> 项目目录</h3>
+            {workspaces.length > 0 && (
+              <div className="workspace-select-actions">
+                <button type="button" className="text-button" disabled={busy} onClick={toggleAll}>
+                  {allChecked ? "取消全选" : "全选"}
+                </button>
+                <button type="button" className="text-button danger-text" disabled={busy || checkedIds.length === 0}
+                  onClick={() => void deleteSelected()}>
+                  <Trash2 size={14} />删除{checkedIds.length ? ` (${checkedIds.length})` : ""}
+                </button>
+              </div>
+            )}
+          </div>
           {workspaces.length ? (
             <div className="dialog-projects" role="group" aria-label="已添加的项目">
-              {workspaces.map((project) => (
-                <div key={project.id} className="dialog-project">
-                  <button type="button" className="project-option" title={project.path} disabled={busy}
-                    aria-current={project.id === workspace?.id ? "true" : undefined} onClick={() => selectWorkspace(project.id)}>
-                    <Folder size={16} />
-                    <span><strong>{project.name}</strong><code>{project.path}</code></span>
-                    {project.id === workspace?.id && <Check size={15} />}
-                  </button>
-                  <CopyButton value={project.path} label={`复制 ${project.name} 的目录路径`} />
-                </div>
-              ))}
+              {workspaces.map((project) => {
+                const checked = checkedIds.includes(project.id);
+                return (
+                  <div key={project.id} className={`dialog-project${checked ? " is-checked" : ""}`}>
+                    <button type="button" className="project-check" aria-label={checked ? `取消选择 ${project.name}` : `选择 ${project.name}`}
+                      aria-pressed={checked} disabled={busy} onClick={() => toggleChecked(project.id)}>
+                      {checked ? <SquareCheck size={16} /> : <Square size={16} />}
+                    </button>
+                    <button type="button" className="project-option" title={project.path} disabled={busy}
+                      aria-current={project.id === workspace?.id ? "true" : undefined} onClick={() => selectWorkspace(project.id)}>
+                      <Folder size={16} />
+                      <span><strong>{project.name}</strong><code>{project.path}</code></span>
+                      {project.id === workspace?.id && <Check size={15} />}
+                    </button>
+                    <CopyButton value={project.path} label={`复制 ${project.name} 的目录路径`} />
+                  </div>
+                );
+              })}
             </div>
           ) : <p role={error ? "alert" : "status"}>{error || "正在读取工作区…"}</p>}
+          {addError && !choosing && (
+            <div className="notice" role="alert"><CircleAlert size={16} /><span>{addError}</span></div>
+          )}
         </section>
         <section className="workspace-form" aria-label="添加工作区">
           {!choosing ? (

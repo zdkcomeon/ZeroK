@@ -161,7 +161,9 @@ function App() {
         toggleSearch={() => searchOpen ? setSearchOpen(false) : openSearch()} tasks={summaries} selectedId={selectedId}
         onNew={newTask} onClose={() => setSidebarOpen(false)} onWorkspace={() => setPanel("workspace")} onProviders={() => setPanel("providers")}
         onSwitchWorkspace={(id) => switchWorkspace(id, false)}
-        onSelect={(id) => { state.select(id); setSearchOpen(false); closeMobileSidebar(); }} />
+        onSelect={(id) => { state.select(id); setSearchOpen(false); closeMobileSidebar(); }}
+        showArchived={state.showArchived} setShowArchived={state.setShowArchived}
+        archiveThreads={async (ids, archived) => { await state.archiveThreads(ids, archived); }} />
       <main className="main-panel">
         <header className="topbar">
           <div className="breadcrumb">
@@ -243,7 +245,8 @@ function App() {
       </main>
       <WorkspaceDialog open={panel === "workspace"} close={() => setPanel((current) => current === "workspace" ? null : current)}
         workspace={workspace} workspaces={workspaces} error={connectionError} refresh={state.refresh} selectWorkspace={(id) => switchWorkspace(id)}
-        addWorkspace={async (path) => { await state.addWorkspace(path); setSearchOpen(false); closeMobileSidebar(); }} />
+        addWorkspace={async (path) => { await state.addWorkspace(path); setSearchOpen(false); closeMobileSidebar(); }}
+        removeWorkspaces={async (ids) => { await state.removeWorkspaces(ids); }} />
       {panel === "providers" && (
         <ProviderSettings profiles={providers} selectedId={provider?.id} close={() => setPanel(null)}
           choose={!selectedId || usesClaude ? chooseProvider : undefined} save={state.saveProvider} remove={state.removeProvider} />

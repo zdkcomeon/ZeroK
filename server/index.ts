@@ -135,6 +135,29 @@ api.post("/workspaces", async (req, res) => {
   }
 });
 
+api.post("/workspaces/remove", async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  const rawIds = Array.isArray(req.body?.ids) ? req.body.ids as unknown[] : [];
+  const ids = [...new Set(rawIds.filter((id): id is string => typeof id === "string" && uuidPattern.test(id)))];
+  console.info(`Workspace removal started requestId=${requestId} count=${ids.length}`);
+  if (ids.length === 0) {
+    console.warn(`Workspace removal rejected empty ids requestId=${requestId} elapsedMs=${Date.now() - startedAt}`);
+    res.status(400).json({ error: "请选择要移除的工作区。" });
+    return;
+  }
+  try {
+    for (const id of ids) threadStores.delete(id);
+    const removed = workspaces.remove(ids).map((workspace) => workspace.id);
+    const remaining = await Promise.all(workspaces.list().map(describeWorkspace));
+    console.info(`Workspace removal finished requestId=${requestId} removed=${removed.length} remaining=${remaining.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json({ removed, workspaces: remaining });
+  } catch (error) {
+    console.error(`Workspace removal failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+
 api.get("/workspace", async (req, res) => {
   const workspace = selectWorkspace(req.query.workspaceId, res);
   if (workspace) res.json(await describeWorkspace(workspace));
@@ -144,7 +167,43 @@ api.get("/threads", async (req, res) => {
   const workspace = selectWorkspace(req.query.workspaceId, res);
   if (!workspace) return;
   const store = await threadStore(workspace);
-  res.json(store.list());
+  const archived = req.query.archived === "1" || req.query.archived === "true";
+  res.json(store.list(archived));
+});
+api.post("/threads/archive", async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (!workspace) return;
+  const rawIds = Array.isArray(req.body?.ids) ? req.body.ids as unknown[] : [];
+  const ids = [...new Set(rawIds.filter((id): id is string => typeof id === "string" && uuidPattern.test(id)))];
+  const archived = req.body?.archived === true;
+  console.info(`Task archive started requestId=${requestId} workspaceId=${workspace.id} count=${ids.length} archived=${archived}`);
+  if (ids.length === 0) {
+    console.warn(`Task archive rejected empty ids requestId=${requestId} elapsedMs=${Date.now() - startedAt}`);
+    res.status(400).json({ error: archived ? "请选择要归档的任务。" : "请选择要恢复的任务。" });
+    return;
+  }
+  if (req.body?.archived !== true && req.body?.archived !== false) {
+    res.status(400).json({ error: "请指定 archived 为 true 或 false。" });
+    return;
+  }
+  try {
+    const store = await threadStore(workspace);
+    if (archived && activeRun) {
+      const running = ids.some((id) => store.get(id)?.status === "running");
+      if (running) {
+        res.status(409).json({ error: "运行中的任务无法归档，请先停止后再试。" });
+        return;
+      }
+    }
+    const threads = store.archive(ids, archived);
+    console.info(`Task archive finished requestId=${requestId} workspaceId=${workspace.id} updated=${threads.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json({ updated: threads.map((thread) => thread.id), threads });
+  } catch (error) {
+    console.error(`Task archive failed requestId=${requestId} workspaceId=${workspace.id} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
 });
 api.get("/threads/:threadId", async (req, res) => {
   const workspace = selectWorkspace(req.query.workspaceId, res);
@@ -246,6 +305,7 @@ api.post("/threads/:threadId/turns", async (req, res) => {
     agent,
     title: previous?.title ?? (titleChars.length > 50 ? `${titleChars.slice(0, 50).join("")}…` : firstLine),
     sdkSessionId: previous?.sdkSessionId,
+    archived: false,
     updatedAt: now, status: "running", turns: [...(previous?.turns ?? []), turn],
   };
   const controller = new AbortController();

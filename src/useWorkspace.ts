@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  summarize, updateParts, type CreateTurnRequest, type Decision, type Interaction, type RegisterWorkspaceRequest, type Thread, type ThreadSummary, type Workspace,
+  summarize, updateParts, type ArchiveThreadsRequest, type ArchiveThreadsResponse, type CreateTurnRequest, type Decision,
+  type Interaction, type RegisterWorkspaceRequest, type RemoveWorkspacesRequest, type RemoveWorkspacesResponse,
+  type Thread, type ThreadSummary, type Workspace,
 } from "../shared/protocol";
 import type { ProviderInput, ProviderProfile } from "../shared/providers";
 import { get, post, readEvents, request } from "./api";
@@ -42,6 +44,7 @@ export function useWorkspace() {
   const [threadError, setThreadError] = useState("");
   const [notice, setNotice] = useState<{ workspaceId: string; message: string } | null>(null);
   const [revision, setRevision] = useState(0);
+  const [showArchived, setShowArchivedView] = useState(false);
   const viewRef = useRef(view);
   const sending = useRef(false);
   const workspace = workspaces.find(({ id }) => id === view.workspaceId) ?? workspaces[0] ?? null;
@@ -118,17 +121,20 @@ export function useWorkspace() {
     if (!workspaceId) return;
     const controller = new AbortController();
     const signal = controller.signal;
-    get<ThreadSummary[]>(workspaceRoute("/threads", workspaceId), signal)
+    const path = showArchived
+      ? `${workspaceRoute("/threads", workspaceId)}&archived=1`
+      : workspaceRoute("/threads", workspaceId);
+    get<ThreadSummary[]>(path, signal)
       .then((records) => {
         if (signal.aborted) return;
-        saveSummaries(workspaceId, records);
+        setSummaries((current) => ({ ...current, [workspaceId]: records }));
         setHistoryError(null);
       })
       .catch((error) => {
         if (!signal.aborted) setHistoryError({ workspaceId, message: errorMessage(error) });
       });
     return () => controller.abort();
-  }, [workspaceId, revision]);
+  }, [workspaceId, revision, showArchived]);
 
   const viewingActiveThread = Boolean(active && active.workspaceId === workspaceId && active.threadId === selectedId);
   useEffect(() => {
@@ -236,6 +242,66 @@ export function useWorkspace() {
         ? current.map((item) => item.id === saved.id ? saved : item)
         : [...current, saved]);
       if (saved.id !== workspaceId) selectView(saved.id, null);
+    },
+    async removeWorkspaces(ids: string[]) {
+      const input: RemoveWorkspacesRequest = { ids };
+      const response = await post("/workspaces/remove", input);
+      const result: RemoveWorkspacesResponse = await response.json();
+      const removed = new Set(result.removed);
+      setWorkspaces(result.workspaces);
+      setSummaries((current) => {
+        const next = { ...current };
+        for (const id of removed) delete next[id];
+        return next;
+      });
+      setThreads((current) => {
+        const next = { ...current };
+        for (const key of Object.keys(next)) {
+          if (removed.has(key.split("/")[0])) delete next[key];
+        }
+        return next;
+      });
+      if (active && removed.has(active.workspaceId)) setActive(null);
+      if (workspaceId && removed.has(workspaceId)) {
+        selectView(result.workspaces[0]?.id ?? null, null);
+      }
+      return result;
+    },
+    showArchived,
+    setShowArchived(next: boolean) {
+      setShowArchivedView(next);
+      if (workspaceId) {
+        setSummaries((current) => {
+          const nextSummaries = { ...current };
+          delete nextSummaries[workspaceId];
+          return nextSummaries;
+        });
+      }
+      if (selectedId) select(null);
+    },
+    async archiveThreads(ids: string[], archived: boolean) {
+      if (!workspaceId || ids.length === 0) return;
+      const input: ArchiveThreadsRequest = { ids, archived };
+      const response = await post(workspaceRoute("/threads/archive", workspaceId), input);
+      const result: ArchiveThreadsResponse = await response.json();
+      const updated = new Map(result.threads.map((thread) => [thread.id, thread]));
+      setSummaries((current) => {
+        const existing = current[workspaceId] ?? [];
+        if (archived === showArchived) {
+          return {
+            ...current,
+            [workspaceId]: existing.map((task) => updated.get(task.id) ?? task)
+              .filter((task) => Boolean(task.archived) === showArchived)
+              .sort((a, b) => b.updatedAt - a.updatedAt),
+          };
+        }
+        return {
+          ...current,
+          [workspaceId]: existing.filter((task) => !updated.has(task.id)),
+        };
+      });
+      if (selectedId && updated.has(selectedId) && archived !== showArchived) select(null);
+      return result;
     },
     async saveProvider(input: ProviderInput, id?: string) {
       const response = id ? await post(`/providers/${id}`, input, "PUT") : await post("/providers", input);
