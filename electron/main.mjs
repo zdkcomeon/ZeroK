@@ -10,6 +10,8 @@ const electronDir = dirname(fileURLToPath(import.meta.url));
 const appRoot = app.isPackaged ? app.getAppPath() : join(electronDir, "..");
 const isDev = !app.isPackaged
   && (process.env.ZEROK_ELECTRON_DEV === "1" || !existsSync(join(appRoot, "dist", "index.html")));
+const pngIcon = [join(appRoot, "build", "icon.png"), join(appRoot, "public", "icon.png")].find((path) => existsSync(path));
+const appIcon = [join(appRoot, "build", "icon.icns"), pngIcon].find((path) => path && existsSync(path));
 
 let mainWindow;
 let serverProcess;
@@ -133,6 +135,7 @@ function createWindow(port) {
     minHeight: 640,
     title: "ZeroK",
     show: false,
+    ...(appIcon ? { icon: appIcon } : {}),
     webPreferences: {
       preload: join(electronDir, "preload.cjs"),
       contextIsolation: true,
@@ -166,6 +169,7 @@ async function boot() {
 
   await app.whenReady();
   app.setName("ZeroK");
+  if (pngIcon && process.platform === "darwin") app.dock?.setIcon(pngIcon);
 
   ipcMain.handle("zerok:choose-directory", async () => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined, {

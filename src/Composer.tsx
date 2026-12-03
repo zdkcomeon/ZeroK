@@ -1,7 +1,29 @@
-import { ArrowUp, Bot, Cable, ChevronDown, Cpu, ShieldCheck, Square } from "lucide-react";
-import { useLayoutEffect, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { ArrowUp, Bot, Cable, ChevronDown, Cpu, GitBranch, ShieldCheck, Square } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { agentModes, agents, maxPromptLength, modes, type Agent, type Mode } from "../shared/protocol";
 import { modelLabel, providerIsReady, type ProviderProfile } from "../shared/providers";
+
+function BranchTag({ branch }: { branch: string }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  useLayoutEffect(() => {
+    const node = textRef.current;
+    if (!node) return;
+    const update = () => setTruncated(node.scrollWidth > node.clientWidth + 1);
+    update();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(node);
+    return () => observer?.disconnect();
+  }, [branch]);
+
+  return (
+    <span className="branch-tag composer-branch" title={truncated ? branch : undefined} aria-label={`Git 分支：${branch}`}>
+      <GitBranch size={13} aria-hidden="true" />
+      <span ref={textRef}>{branch}</span>
+    </span>
+  );
+}
 
 interface Props {
   value: string;
@@ -17,6 +39,7 @@ interface Props {
   setModel: (model: string) => void;
   mode: Mode;
   setMode: (mode: Mode) => void;
+  branch?: string | null;
   running: boolean;
   stopping: boolean;
   stopAvailable: boolean;
@@ -27,7 +50,7 @@ interface Props {
 
 export function Composer(props: Props) {
   const { value, onChange, onSend, onStop, agent, setAgent, providers, provider, setProvider, model, setModel, mode, setMode,
-    running, stopping, stopAvailable, disabled, field, followUp } = props;
+    branch, running, stopping, stopAvailable, disabled, field, followUp } = props;
   const canSend = value.trim() && !running && !disabled;
   useLayoutEffect(() => {
     if (!field.current) return;
@@ -100,6 +123,7 @@ export function Composer(props: Props) {
             <ChevronDown size={13} className="select-chevron" />
           </label>
         </div>
+        {branch && <BranchTag branch={branch} />}
         {running ? (
           <button className="send-button stop-button" type="button" aria-label="停止任务" title="停止任务"
             onClick={onStop} disabled={stopping || !stopAvailable}>

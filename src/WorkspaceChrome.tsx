@@ -1,11 +1,84 @@
 import {
-  Archive, ArchiveRestore, ArrowUp, BookOpen, Cable, Check, ChevronRight, CircleAlert, Command, Copy, ExternalLink,
-  Folder, FolderOpen, HardDrive, MessageSquare, PanelLeft, Plus, Search, Square, SquareCheck, SunMoon, Trash2, X,
+  Archive, ArchiveRestore, ArrowUp, BookOpen, Cable, Check, ChevronDown, ChevronRight, CircleAlert, Command, Copy,
+  ExternalLink, Folder, FolderOpen, HardDrive, MessageSquare, PanelLeft, Plus, Search, Square, SquareCheck, SunMoon,
+  Trash2, X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { DirectoryListing, ThreadSummary, Workspace } from "../shared/protocol";
 import { get } from "./api";
 import { applyTheme, readTheme, themeStorageKey, type Theme } from "./theme";
+
+export function WorkspaceDropdown({
+  workspace,
+  workspaces,
+  onSelect,
+  onManage,
+  disabled = false,
+}: {
+  workspace: Workspace | null;
+  workspaces: Workspace[];
+  onSelect: (id: string) => void;
+  onManage?: () => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onPointer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="workspace-dropdown" ref={root}>
+      <button type="button" className="welcome-project" title={workspace?.path} disabled={disabled || (!workspaces.length && !onManage)}
+        aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+        <FolderOpen size={15} />
+        <span>{workspace?.name ?? "选择工作区"}</span>
+        <ChevronDown size={13} className={open ? "is-open" : undefined} />
+      </button>
+      {open && (
+        <div className="workspace-dropdown-menu" role="listbox" aria-label="选择工作区">
+          {workspaces.length ? workspaces.map((project) => {
+            const selected = project.id === workspace?.id;
+            return (
+              <button key={project.id} type="button" role="option" className={`workspace-dropdown-item${selected ? " is-selected" : ""}`}
+                aria-selected={selected} title={project.path}
+                onClick={() => {
+                  setOpen(false);
+                  if (!selected) onSelect(project.id);
+                }}>
+                <Folder size={14} />
+                <span>
+                  <strong>{project.name}</strong>
+                  <code>{project.path}</code>
+                </span>
+                {selected && <Check size={14} />}
+              </button>
+            );
+          }) : <div className="workspace-dropdown-empty">还没有工作区</div>}
+          {onManage && (
+            <button type="button" className="workspace-dropdown-item workspace-dropdown-manage"
+              onClick={() => { setOpen(false); onManage(); }}>
+              <FolderOpen size={14} /><span><strong>管理工作区…</strong></span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const quickstart = "https://code.claude.com/docs/zh-CN/agent-sdk/quickstart";
 
@@ -42,6 +115,21 @@ export function AgentGlyph({ size = 18 }: { size?: number }) {
   );
 }
 
+interface ContextMenuItem {
+  id: string;
+  label: string;
+  icon?: ReactNode;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  items: ContextMenuItem[];
+}
+
 interface SidebarProps {
   workspace: Workspace | null;
   workspaces: Workspace[];
@@ -56,12 +144,54 @@ interface SidebarProps {
   onWorkspace: () => void;
   onSwitchWorkspace: (id: string) => void;
   onProviders: () => void;
+  removeWorkspaces: (ids: string[]) => Promise<void>;
   tasks: ThreadSummary[];
   selectedId: string | null;
   onSelect: (id: string) => void;
   showArchived: boolean;
   setShowArchived: (next: boolean) => void;
   archiveThreads: (ids: string[], archived: boolean) => Promise<void>;
+}
+
+function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    const left = Math.min(menu.x, window.innerWidth - rect.width - 8);
+    const top = Math.min(menu.y, window.innerHeight - rect.height - 8);
+    node.style.left = `${Math.max(8, left)}px`;
+    node.style.top = `${Math.max(8, top)}px`;
+  }, [menu.x, menu.y, menu.items]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    const onPointer = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onPointer);
+    window.addEventListener("scroll", onClose, true);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onPointer);
+      window.removeEventListener("scroll", onClose, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+  return (
+    <div ref={ref} className="context-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
+      {menu.items.map((item) => (
+        <button key={item.id} type="button" role="menuitem" className={`context-menu-item${item.danger ? " is-danger" : ""}`}
+          disabled={item.disabled} onClick={() => { if (item.disabled) return; item.onSelect(); onClose(); }}>
+          {item.icon}<span>{item.label}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 const timeFormatter = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -74,12 +204,14 @@ function taskDate(timestamp: number) {
 
 export function Sidebar(props: SidebarProps) {
   const { workspace, workspaces, error, historyError, historyLoading, open, searchOpen, toggleSearch, onNew, onClose, onWorkspace,
-    onSwitchWorkspace, onProviders, tasks, selectedId, onSelect, showArchived, setShowArchived, archiveThreads } = props;
+    onSwitchWorkspace, onProviders, removeWorkspaces, tasks, selectedId, onSelect, showArchived, setShowArchived, archiveThreads } = props;
   const [filter, setFilter] = useState("");
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(null);
   const [checkedTaskIds, setCheckedTaskIds] = useState<string[]>([]);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [actionError, setActionError] = useState("");
   useEffect(() => {
     const systemTheme = matchMedia("(prefers-color-scheme: dark)");
     const update = () => applyTheme(theme);
@@ -116,19 +248,95 @@ export function Sidebar(props: SidebarProps) {
     setCheckedTaskIds(allTasksChecked ? [] : matches.map((task) => task.id));
   }
 
-  async function applyArchive(archived: boolean) {
-    if (!checkedTaskIds.length || archiveBusy) return;
+  async function applyArchive(archived: boolean, ids = checkedTaskIds) {
+    if (!ids.length || archiveBusy) return;
     setArchiveBusy(true);
+    setActionError("");
     try {
-      await archiveThreads(checkedTaskIds, archived);
-      setCheckedTaskIds([]);
+      await archiveThreads(ids, archived);
+      setCheckedTaskIds((current) => current.filter((id) => !ids.includes(id)));
+    } catch (failure) {
+      setActionError(failure instanceof Error ? failure.message : "无法更新任务归档状态。");
     } finally {
       setArchiveBusy(false);
     }
   }
 
+  async function copyText(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      setActionError("复制失败，请检查剪贴板权限。");
+    }
+  }
+
+  function openMenu(event: ReactMouseEvent, items: ContextMenuItem[]) {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ x: event.clientX, y: event.clientY, items });
+  }
+
+  function openWorkspaceMenu(event: ReactMouseEvent, project: Workspace) {
+    openMenu(event, [
+      {
+        id: "switch",
+        label: "切换到此工作区",
+        icon: <Folder size={14} />,
+        disabled: project.id === workspace?.id,
+        onSelect: () => {
+          setExpandedWorkspaceId(project.id);
+          onSwitchWorkspace(project.id);
+        },
+      },
+      {
+        id: "copy",
+        label: "复制路径",
+        icon: <Copy size={14} />,
+        onSelect: () => { void copyText(project.path); },
+      },
+      {
+        id: "manage",
+        label: "管理工作区",
+        icon: <FolderOpen size={14} />,
+        onSelect: onWorkspace,
+      },
+      {
+        id: "remove",
+        label: "移除工作区",
+        icon: <Trash2 size={14} />,
+        danger: true,
+        disabled: archiveBusy,
+        onSelect: () => {
+          setArchiveBusy(true);
+          setActionError("");
+          void removeWorkspaces([project.id]).catch((failure) => {
+            setActionError(failure instanceof Error ? failure.message : "无法移除工作区。");
+          }).finally(() => setArchiveBusy(false));
+        },
+      },
+    ]);
+  }
+
+  function openTaskMenu(event: ReactMouseEvent, task: ThreadSummary) {
+    openMenu(event, [
+      {
+        id: "open",
+        label: "打开任务",
+        icon: <MessageSquare size={14} />,
+        onSelect: () => onSelect(task.id),
+      },
+      {
+        id: "archive",
+        label: showArchived ? "恢复任务" : "归档任务",
+        icon: showArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />,
+        disabled: archiveBusy || (!showArchived && task.status === "running"),
+        onSelect: () => { void applyArchive(!showArchived, [task.id]); },
+      },
+    ]);
+  }
+
   return (
-    <aside className="sidebar" hidden={!open} aria-label="任务栏">
+    <aside className="sidebar" hidden={!open} aria-label="任务栏" onContextMenu={() => setMenu(null)}>
       <div className="sidebar-brand">
         <span className="brand-mark"><AgentGlyph /></span>
         <div className="brand-copy">
@@ -161,7 +369,9 @@ export function Sidebar(props: SidebarProps) {
                 <div key={project.id} className="project-group">
                   <button type="button" className="nav-item project-nav-item" title={project.path}
                     aria-current={workspace?.id === project.id ? "true" : undefined} aria-expanded={expanded}
-                    aria-controls={listId} onClick={() => {
+                    aria-controls={listId}
+                    onContextMenu={(event) => openWorkspaceMenu(event, project)}
+                    onClick={() => {
                       if (workspace?.id !== project.id) {
                         setExpandedWorkspaceId(project.id);
                         onSwitchWorkspace(project.id);
@@ -177,7 +387,9 @@ export function Sidebar(props: SidebarProps) {
                       : historyLoading ? <div className="project-tasks-status" role="status">正在加载任务…</div>
                       : tasks.length ? tasks.map((task) => (
                         <button type="button" key={task.id} className={`task-item project-task${task.id === selectedId ? " is-selected" : ""}`}
-                          aria-current={task.id === selectedId ? "page" : undefined} title={task.title} onClick={() => onSelect(task.id)}>
+                          aria-current={task.id === selectedId ? "page" : undefined} title={task.title}
+                          onContextMenu={(event) => openTaskMenu(event, task)}
+                          onClick={() => onSelect(task.id)}>
                           {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={14} />}
                           <span className="task-title">{task.title}</span>
                         </button>
@@ -227,7 +439,9 @@ export function Sidebar(props: SidebarProps) {
                     {checked ? <SquareCheck size={15} /> : <Square size={15} />}
                   </button>
                   <button type="button" className={`task-item${task.id === selectedId ? " is-selected" : ""}`}
-                    aria-current={task.id === selectedId ? "page" : undefined} title={task.title} onClick={() => onSelect(task.id)}>
+                    aria-current={task.id === selectedId ? "page" : undefined} title={task.title}
+                    onContextMenu={(event) => openTaskMenu(event, task)}
+                    onClick={() => onSelect(task.id)}>
                     {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={15} />}
                     <span className="task-title">{task.title}</span>
                     <time dateTime={new Date(task.updatedAt).toISOString()}>{taskDate(task.updatedAt)}</time>
@@ -265,6 +479,13 @@ export function Sidebar(props: SidebarProps) {
         </span>
         <ChevronRight className="local-arrow" size={15} />
       </button>
+      {actionError && (
+        <div className="sidebar-action-error" role="alert">
+          <CircleAlert size={14} /><span>{actionError}</span>
+          <button type="button" className="icon-button" aria-label="关闭提示" onClick={() => setActionError("")}><X size={13} /></button>
+        </div>
+      )}
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
     </aside>
   );
 }

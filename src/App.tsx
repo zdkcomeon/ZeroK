@@ -1,5 +1,5 @@
 import {
-  Braces, ChevronDown, ChevronRight, CircleAlert, FlaskConical, FolderOpen, GitBranch, Layers3, LoaderCircle,
+  Braces, ChevronRight, CircleAlert, FlaskConical, FolderOpen, Layers3, LoaderCircle,
   PanelLeft, X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -8,7 +8,7 @@ import { defaultProviderId, providerIsReady, type ProviderProfile } from "../sha
 import { Composer } from "./Composer";
 import { ProviderSettings } from "./ProviderSettings";
 import { Transcript } from "./Transcript";
-import { Sidebar, WorkspaceDialog } from "./WorkspaceChrome";
+import { Sidebar, WorkspaceDialog, WorkspaceDropdown } from "./WorkspaceChrome";
 import { useWorkspace } from "./useWorkspace";
 
 const mobileQuery = "(max-width: 820px)";
@@ -140,7 +140,7 @@ function App() {
     <Composer value={draft} onChange={setDraft} onSend={send} agent={agent} setAgent={(agent) => setPreference({ agent, mode: undefined })}
       providers={providers} provider={provider} setProvider={selectProvider}
       model={model} setModel={(model) => setPreference({ model })}
-      mode={mode} setMode={(mode) => setPreference({ mode })} followUp={Boolean(selectedId)} field={field}
+      mode={mode} setMode={(mode) => setPreference({ mode })} branch={workspace?.branch} followUp={Boolean(selectedId)} field={field}
       running={Boolean(ownRun)} stopAvailable={Boolean(ownRun?.ready)} stopping={Boolean(ownRun?.stopping)}
       disabled={Boolean((active && !ownRun) || connectionError || !workspace || (usesClaude && (!provider || !model)))}
       onStop={() => { if (ownRun) void state.stop(ownRun.turnId); }} />
@@ -162,6 +162,7 @@ function App() {
         onNew={newTask} onClose={() => setSidebarOpen(false)} onWorkspace={() => setPanel("workspace")} onProviders={() => setPanel("providers")}
         onSwitchWorkspace={(id) => switchWorkspace(id, false)}
         onSelect={(id) => { state.select(id); setSearchOpen(false); closeMobileSidebar(); }}
+        removeWorkspaces={async (ids) => { await state.removeWorkspaces(ids); }}
         showArchived={state.showArchived} setShowArchived={state.setShowArchived}
         archiveThreads={async (ids, archived) => { await state.archiveThreads(ids, archived); }} />
       <main className="main-panel">
@@ -174,9 +175,6 @@ function App() {
             </button>
             {selectedId && <><ChevronRight className="crumb-arrow" size={14} /><span className="crumb-title" title={title}>{title}</span></>}
           </div>
-          <div className="topbar-actions">
-            {workspace?.branch && <span className="branch-tag" title={`Git 分支：${workspace.branch}`}><GitBranch size={14} />{workspace.branch}</span>}
-          </div>
         </header>
 
         {!selectedId ? (
@@ -184,9 +182,13 @@ function App() {
             <div className="welcome">
               <header className="welcome-header">
                 <h1>新建任务</h1>
-                <button className="welcome-project" type="button" title={workspace?.path} onClick={() => setPanel("workspace")}>
-                  <FolderOpen size={15} /><span>{workspace?.name ?? "选择工作区"}</span><ChevronDown size={13} />
-                </button>
+                <WorkspaceDropdown
+                  workspace={workspace}
+                  workspaces={workspaces}
+                  disabled={Boolean(connectionError)}
+                  onSelect={(id) => switchWorkspace(id, false)}
+                  onManage={() => setPanel("workspace")}
+                />
               </header>
               {noticeBanner}
               {connectionError && <div className="notice" role="alert"><CircleAlert size={16} /><span>{connectionError}</span>
