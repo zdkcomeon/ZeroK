@@ -48,6 +48,7 @@ export async function openThreadStore(database: DatabaseSync, appRoot: string, w
     sdk_session_id = excluded.sdk_session_id, turns = excluded.turns, archived = excluded.archived
     WHERE threads.agent = excluded.agent`);
   const setArchived = database.prepare(`UPDATE threads SET archived = ?, updated_at = ? WHERE workspace = ? AND id = ?`);
+  const removeSql = database.prepare(`DELETE FROM threads WHERE workspace = ? AND id = ?`);
 
   function values(thread: StoredThread) {
     return [
@@ -124,6 +125,19 @@ export async function openThreadStore(database: DatabaseSync, appRoot: string, w
         }
       });
       return updated;
+    },
+    remove(ids: string[]) {
+      const removed: string[] = [];
+      transaction(database, () => {
+        for (const id of ids) {
+          const row = load.get(workspaceId, workspace, id);
+          if (!row) continue;
+          const thread = toThread(row);
+          if (thread.status === "running") continue;
+          if (Number(removeSql.run(workspace, id).changes) === 1) removed.push(id);
+        }
+      });
+      return removed;
     },
   };
 }

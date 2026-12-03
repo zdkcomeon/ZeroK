@@ -1,13 +1,14 @@
 import {
-  Cable, Palette, Search, Settings2, SlidersHorizontal, X,
+  Archive, Cable, LoaderCircle, MoreHorizontal, Palette, Search, Settings2, SlidersHorizontal, X,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { agents, type Agent, type ThreadSummary, type Workspace } from "../shared/protocol";
 import {
   applyPreferences, fontFamilyLabels, fontSizeLabels, preferencesStorageKey, readPreferences, themeLabels,
   updatePreferences, type AppPreferences, type FontFamily, type FontSize, type Theme,
 } from "./theme";
 
-type SettingsSection = "general" | "appearance" | "providers";
+export type SettingsSection = "general" | "appearance" | "archived" | "providers";
 
 interface NavItem {
   id: SettingsSection;
@@ -19,13 +20,19 @@ interface NavItem {
 const navItems: NavItem[] = [
   { id: "general", label: "常规", icon: SlidersHorizontal, group: "应用" },
   { id: "appearance", label: "外观", icon: Palette, group: "应用" },
+  { id: "archived", label: "已归档的聊天", icon: Archive, group: "数据与隐私" },
   { id: "providers", label: "模型提供商", icon: Cable, group: "集成" },
 ];
 
 interface Props {
   open: boolean;
   close: () => void;
+  initialSection?: SettingsSection;
   onOpenProviders: () => void;
+  workspaces: Workspace[];
+  listArchived: (workspaceId: string) => Promise<ThreadSummary[]>;
+  unarchiveThreads: (workspaceId: string, ids: string[]) => Promise<void>;
+  removeThreads: (workspaceId: string, ids: string[]) => Promise<void>;
 }
 
 function SettingsRow({
@@ -48,16 +55,41 @@ function SettingsRow({
   );
 }
 
-export function SettingsPanel({ open, close, onOpenProviders }: Props) {
+function formatArchivedAt(value: number) {
+  const date = new Date(value);
+  const hours = date.getHours();
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日, ${hours}:${minutes}`;
+}
+
+export function SettingsPanel({
+  open, close, initialSection, onOpenProviders, workspaces, listArchived, unarchiveThreads, removeThreads,
+}: Props) {
   const [preferences, setPreferences] = useState<AppPreferences>(readPreferences);
-  const [section, setSection] = useState<SettingsSection>("appearance");
+  const [section, setSection] = useState<SettingsSection>(initialSection ?? "appearance");
   const [query, setQuery] = useState("");
+  const [archiveQuery, setArchiveQuery] = useState("");
+  const [agentFilter, setAgentFilter] = useState<"all" | Agent>("all");
+  const [projectFilter, setProjectFilter] = useState("all");
+  const [archivedByWorkspace, setArchivedByWorkspace] = useState<Record<string, ThreadSummary[]>>({});
+  const [archiveLoading, setArchiveLoading] = useState(false);
+  const [archiveError, setArchiveError] = useState("");
+  const [busyIds, setBusyIds] = useState<string[]>([]);
+  const [groupMenuId, setGroupMenuId] = useState<string | null>(null);
+  const listArchivedRef = useRef(listArchived);
+  listArchivedRef.current = listArchived;
+  const workspaceKey = workspaces.map((workspace) => workspace.id).join(",");
 
   useEffect(() => {
     if (!open) return;
     setPreferences(readPreferences());
     setQuery("");
-  }, [open]);
+    setSection(initialSection ?? "appearance");
+    setArchiveQuery("");
+    setAgentFilter("all");
+    setProjectFilter("all");
+    setGroupMenuId(null);
+  }, [open, initialSection]);
 
   useEffect(() => {
     if (!open) return;
@@ -92,6 +124,37 @@ export function SettingsPanel({ open, close, onOpenProviders }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [open, close]);
 
+  useEffect(() => {
+    if (!open || section !== "archived") return;
+    let cancelled = false;
+    setArchiveLoading(true);
+    setArchiveError("");
+    Promise.all(workspaces.map(async (workspace) => {
+      const records = await listArchivedRef.current(workspace.id);
+      return [workspace.id, records] as const;
+    }))
+      .then((entries) => {
+        if (cancelled) return;
+        setArchivedByWorkspace(Object.fromEntries(entries));
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setArchiveError(error instanceof Error ? error.message : "无法加载已归档聊天。");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setArchiveLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [open, section, workspaceKey, workspaces]);
+
+  useEffect(() => {
+    if (!groupMenuId) return;
+    const onPointer = () => setGroupMenuId(null);
+    window.addEventListener("mousedown", onPointer);
+    return () => window.removeEventListener("mousedown", onPointer);
+  }, [groupMenuId]);
+
   const filteredNav = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return navItems;
@@ -108,8 +171,41 @@ export function SettingsPanel({ open, close, onOpenProviders }: Props) {
     return [...map.entries()];
   }, [filteredNav]);
 
+  const archiveGroups = useMemo(() => {
+    const needle = archiveQuery.trim().toLowerCase();
+    return workspaces
+      .filter((workspace) => projectFilter === "all" || workspace.id === projectFilter)
+      .map((workspace) => {
+        const tasks = (archivedByWorkspace[workspace.id] ?? [])
+          .filter((task) => (agentFilter === "all" || (task.agent ?? "claude") === agentFilter)
+            && (!needle || task.title.toLowerCase().includes(needle)))
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+        return { workspace, tasks };
+      })
+      .filter(({ tasks }) => tasks.length > 0);
+  }, [workspaces, archivedByWorkspace, archiveQuery, agentFilter, projectFilter]);
+
   function change(patch: Partial<AppPreferences>) {
     setPreferences(updatePreferences(patch));
+  }
+
+  async function runTaskAction(workspaceId: string, ids: string[], action: "unarchive" | "remove") {
+    if (!ids.length) return;
+    setBusyIds((current) => [...new Set([...current, ...ids])]);
+    setArchiveError("");
+    try {
+      if (action === "unarchive") await unarchiveThreads(workspaceId, ids);
+      else await removeThreads(workspaceId, ids);
+      setArchivedByWorkspace((current) => ({
+        ...current,
+        [workspaceId]: (current[workspaceId] ?? []).filter((task) => !ids.includes(task.id)),
+      }));
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : action === "unarchive" ? "无法取消归档。" : "无法删除任务。");
+    } finally {
+      setBusyIds((current) => current.filter((id) => !ids.includes(id)));
+      setGroupMenuId(null);
+    }
   }
 
   if (!open) return null;
@@ -166,6 +262,7 @@ export function SettingsPanel({ open, close, onOpenProviders }: Props) {
           <p>
             {section === "appearance" && "调整主题与文字显示。"}
             {section === "general" && "通用应用偏好。"}
+            {section === "archived" && "查找已归档的聊天，并恢复你想继续使用的聊天。"}
             {section === "providers" && "管理 Claude Agent 使用的模型提供商。"}
           </p>
         </header>
@@ -232,6 +329,110 @@ export function SettingsPanel({ open, close, onOpenProviders }: Props) {
                 control={<span className="settings-static">即将支持</span>}
               />
             </div>
+          </section>
+        )}
+
+        {section === "archived" && (
+          <section className="settings-block settings-archived">
+            <div className="archived-toolbar">
+              <label className="archived-search">
+                <Search size={14} />
+                <input
+                  value={archiveQuery}
+                  onChange={(event) => setArchiveQuery(event.target.value)}
+                  placeholder="搜索已归档的聊天"
+                  aria-label="搜索已归档的聊天"
+                />
+              </label>
+              <select aria-label="按执行框架筛选" value={agentFilter}
+                onChange={(event) => setAgentFilter(event.target.value as "all" | Agent)}>
+                <option value="all">全部聊天</option>
+                {(Object.keys(agents) as Agent[]).map((id) => (
+                  <option key={id} value={id}>{agents[id]}</option>
+                ))}
+              </select>
+              <select aria-label="按项目筛选" value={projectFilter}
+                onChange={(event) => setProjectFilter(event.target.value)}>
+                <option value="all">所有项目</option>
+                {workspaces.map((workspace) => (
+                  <option key={workspace.id} value={workspace.id}>{workspace.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {archiveError && <p className="archived-error" role="alert">{archiveError}</p>}
+
+            {archiveLoading ? (
+              <div className="archived-empty">
+                <LoaderCircle size={18} className="spin" />
+                <span>正在加载已归档聊天…</span>
+              </div>
+            ) : archiveGroups.length === 0 ? (
+              <div className="archived-empty">
+                <Archive size={18} />
+                <span>{archiveQuery.trim() || projectFilter !== "all" || agentFilter !== "all" ? "没有匹配的已归档聊天" : "还没有已归档的聊天"}</span>
+              </div>
+            ) : archiveGroups.map(({ workspace, tasks }) => (
+              <div className="archived-group" key={workspace.id}>
+                <div className="archived-group-heading">
+                  <div className="archived-group-title">
+                    <strong>{workspace.name}</strong>
+                    <span>{tasks.length} 个聊天</span>
+                  </div>
+                  <div className="archived-group-menu">
+                    <button type="button" className="icon-button" aria-label={`${workspace.name} 批量操作`}
+                      aria-expanded={groupMenuId === workspace.id}
+                      onMouseDown={(event) => event.stopPropagation()}
+                      onClick={() => setGroupMenuId((current) => current === workspace.id ? null : workspace.id)}>
+                      <MoreHorizontal size={16} />
+                    </button>
+                    {groupMenuId === workspace.id && (
+                      <div className="archived-menu" role="menu" onMouseDown={(event) => event.stopPropagation()}>
+                        <button type="button" role="menuitem"
+                          disabled={tasks.some((task) => busyIds.includes(task.id))}
+                          onClick={() => void runTaskAction(workspace.id, tasks.map((task) => task.id), "unarchive")}>
+                          全部取消归档
+                        </button>
+                        <button type="button" role="menuitem" className="is-danger"
+                          disabled={tasks.some((task) => busyIds.includes(task.id))}
+                          onClick={() => {
+                            if (!window.confirm(`确定永久删除「${workspace.name}」下的 ${tasks.length} 个已归档聊天？此操作无法撤销。`)) return;
+                            void runTaskAction(workspace.id, tasks.map((task) => task.id), "remove");
+                          }}>
+                          全部删除
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="archived-rows">
+                  {tasks.map((task) => {
+                    const busy = busyIds.includes(task.id);
+                    return (
+                      <div className="archived-row" key={task.id}>
+                        <div className="archived-row-copy">
+                          <strong title={task.title}>{task.title}</strong>
+                          <span>{formatArchivedAt(task.updatedAt)}</span>
+                        </div>
+                        <div className="archived-row-actions">
+                          <button type="button" className="archived-action" disabled={busy}
+                            onClick={() => void runTaskAction(workspace.id, [task.id], "unarchive")}>
+                            取消归档
+                          </button>
+                          <button type="button" className="archived-action is-danger" disabled={busy}
+                            onClick={() => {
+                              if (!window.confirm(`确定永久删除「${task.title}」？此操作无法撤销。`)) return;
+                              void runTaskAction(workspace.id, [task.id], "remove");
+                            }}>
+                            删除
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </section>
         )}
 

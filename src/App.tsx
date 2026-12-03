@@ -7,7 +7,8 @@ import { agentModes, type Agent, type Mode } from "../shared/protocol";
 import { defaultProviderId, providerIsReady, type ProviderProfile } from "../shared/providers";
 import { Composer } from "./Composer";
 import { ProviderSettings } from "./ProviderSettings";
-import { SettingsPanel } from "./SettingsPanel";
+import { SettingsPanel, type SettingsSection } from "./SettingsPanel";
+import { loadPreferencesFromServer } from "./theme";
 import { Transcript } from "./Transcript";
 import { Sidebar, WorkspaceDialog, WorkspaceDropdown } from "./WorkspaceChrome";
 import { useWorkspace } from "./useWorkspace";
@@ -39,6 +40,7 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => !matchMedia(mobileQuery).matches);
   const [searchOpen, setSearchOpen] = useState(false);
   const [panel, setPanel] = useState<"workspace" | "providers" | "settings" | null>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [settings, setSettings] = useState<Record<string, ComposerPreference>>({});
   const field = useRef<HTMLTextAreaElement>(null);
@@ -67,6 +69,12 @@ function App() {
     : !usesClaude ? "Codex · 本机配置"
     : !provider ? "请选择提供商" : provider.source === "env" ? (providerReady ? "API 已配置" : "API 待配置")
       : provider.name;
+
+  useEffect(() => {
+    void loadPreferencesFromServer().catch(() => {
+      // Keep local cache when the preferences endpoint is temporarily unavailable.
+    });
+  }, []);
 
   function closeMobileSidebar() {
     if (matchMedia(mobileQuery).matches) setSidebarOpen(false);
@@ -161,11 +169,11 @@ function App() {
         historyLoading={state.historyLoading} open={sidebarOpen} searchOpen={searchOpen}
         toggleSearch={() => searchOpen ? setSearchOpen(false) : openSearch()} tasks={summaries} selectedId={selectedId}
         onNew={newTask} onClose={() => setSidebarOpen(false)} onWorkspace={() => setPanel("workspace")} onProviders={() => setPanel("providers")}
-        onSettings={() => setPanel("settings")}
+        onSettings={() => { setSettingsSection(undefined); setPanel("settings"); }}
+        onArchivedChats={() => { setSettingsSection("archived"); setPanel("settings"); }}
         onSwitchWorkspace={(id) => switchWorkspace(id, false)}
         onSelect={(id) => { state.select(id); setSearchOpen(false); closeMobileSidebar(); }}
         removeWorkspaces={async (ids) => { await state.removeWorkspaces(ids); }}
-        showArchived={state.showArchived} setShowArchived={state.setShowArchived}
         archiveThreads={async (ids, archived) => { await state.archiveThreads(ids, archived); }} />
       <main className="main-panel">
         <header className="topbar">
@@ -257,8 +265,13 @@ function App() {
       )}
       <SettingsPanel
         open={panel === "settings"}
+        initialSection={settingsSection}
         close={() => setPanel((current) => current === "settings" ? null : current)}
         onOpenProviders={() => setPanel("providers")}
+        workspaces={workspaces}
+        listArchived={state.listArchived}
+        unarchiveThreads={async (workspaceId, ids) => { await state.archiveThreads(ids, false, workspaceId); }}
+        removeThreads={async (workspaceId, ids) => { await state.removeThreads(ids, workspaceId); }}
       />
     </div>
   );

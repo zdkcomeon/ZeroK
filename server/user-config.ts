@@ -1,6 +1,9 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "smol-toml";
+import {
+  defaultPreferences, isFontFamily, isFontSize, isTheme, type AppPreferences,
+} from "../shared/preferences";
 import type { ProviderAuth } from "../shared/providers";
 
 /** Saved provider profile without secrets. Mirrors Codex-style config.toml entries. */
@@ -14,6 +17,7 @@ export interface ConfigProvider {
 
 export interface ZeroKConfig {
   providers: ConfigProvider[];
+  ui: AppPreferences;
 }
 
 export interface ZeroKAuth {
@@ -51,25 +55,40 @@ function isProviderAuth(value: unknown): value is ProviderAuth {
   return value === "api-key" || value === "bearer" || value === "none";
 }
 
+function normalizeUi(value: unknown): AppPreferences {
+  if (!value || typeof value !== "object") return { ...defaultPreferences };
+  const row = value as Record<string, unknown>;
+  const theme = row.theme;
+  const fontFamily = row.font_family ?? row.fontFamily;
+  const fontSize = row.font_size ?? row.fontSize;
+  return {
+    theme: isTheme(theme) ? theme : defaultPreferences.theme,
+    fontFamily: isFontFamily(fontFamily) ? fontFamily : defaultPreferences.fontFamily,
+    fontSize: isFontSize(fontSize) ? fontSize : defaultPreferences.fontSize,
+  };
+}
+
 function normalizeConfig(value: unknown): ZeroKConfig {
-  if (!value || typeof value !== "object") return { providers: [] };
-  const raw = (value as { providers?: unknown }).providers;
-  if (!Array.isArray(raw)) return { providers: [] };
+  if (!value || typeof value !== "object") return { providers: [], ui: { ...defaultPreferences } };
+  const object = value as { providers?: unknown; ui?: unknown };
+  const raw = object.providers;
   const providers: ConfigProvider[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const row = item as Record<string, unknown>;
-    const id = typeof row.id === "string" ? row.id.trim() : "";
-    const name = typeof row.name === "string" ? row.name.trim() : "";
-    const baseUrl = typeof row.base_url === "string" ? row.base_url.trim() : "";
-    const auth = row.auth;
-    const models = Array.isArray(row.models)
-      ? row.models.filter((model): model is string => typeof model === "string").map((model) => model.trim()).filter(Boolean)
-      : [];
-    if (!id || !name || !baseUrl || !isProviderAuth(auth) || models.length === 0) continue;
-    providers.push({ id, name, base_url: baseUrl, auth, models });
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const id = typeof row.id === "string" ? row.id.trim() : "";
+      const name = typeof row.name === "string" ? row.name.trim() : "";
+      const baseUrl = typeof row.base_url === "string" ? row.base_url.trim() : "";
+      const auth = row.auth;
+      const models = Array.isArray(row.models)
+        ? row.models.filter((model): model is string => typeof model === "string").map((model) => model.trim()).filter(Boolean)
+        : [];
+      if (!id || !name || !baseUrl || !isProviderAuth(auth) || models.length === 0) continue;
+      providers.push({ id, name, base_url: baseUrl, auth, models });
+    }
   }
-  return { providers };
+  return { providers, ui: normalizeUi(object.ui) };
 }
 
 function normalizeAuth(value: unknown): ZeroKAuth {
@@ -85,7 +104,7 @@ function normalizeAuth(value: unknown): ZeroKAuth {
 
 export function readConfig(dataRoot: string): ZeroKConfig {
   const path = configPath(dataRoot);
-  if (!existsSync(path)) return { providers: [] };
+  if (!existsSync(path)) return { providers: [], ui: { ...defaultPreferences } };
   try {
     return normalizeConfig(parse(readFileSync(path, "utf8")));
   } catch (error) {
@@ -97,6 +116,11 @@ export function readConfig(dataRoot: string): ZeroKConfig {
 export function writeConfig(dataRoot: string, config: ZeroKConfig) {
   ensureZerokDir(dataRoot);
   const body = stringify({
+    ui: {
+      theme: config.ui.theme,
+      font_family: config.ui.fontFamily,
+      font_size: config.ui.fontSize,
+    },
     providers: config.providers.map((provider) => ({
       id: provider.id,
       name: provider.name,
@@ -106,6 +130,15 @@ export function writeConfig(dataRoot: string, config: ZeroKConfig) {
     })),
   });
   writeAtomic(configPath(dataRoot), `${body.trim()}\n`, 0o600);
+}
+
+export function readUiPreferences(dataRoot: string): AppPreferences {
+  return readConfig(dataRoot).ui;
+}
+
+export function writeUiPreferences(dataRoot: string, preferences: AppPreferences) {
+  const current = readConfig(dataRoot);
+  writeConfig(dataRoot, { ...current, ui: preferences });
 }
 
 export function readAuth(dataRoot: string): ZeroKAuth {
@@ -125,6 +158,7 @@ export function writeAuth(dataRoot: string, auth: ZeroKAuth) {
 }
 
 export function saveProviderFiles(dataRoot: string, providers: ConfigProvider[], keys: Record<string, string>) {
-  writeConfig(dataRoot, { providers });
+  const current = readConfig(dataRoot);
+  writeConfig(dataRoot, { providers, ui: current.ui });
   writeAuth(dataRoot, { provider_keys: keys });
 }

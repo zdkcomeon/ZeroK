@@ -107,6 +107,18 @@ export interface ArchiveThreadsResponse {
   threads: ThreadSummary[];
 }
 
+/** 批量永久删除任务的 JSON 请求。 */
+export interface RemoveThreadsRequest {
+  /** `ids` 为要删除的任务 UUID 数组，至少一个。 */
+  ids: string[];
+}
+
+/** 批量永久删除任务后的 JSON 响应。 */
+export interface RemoveThreadsResponse {
+  /** `removed` 为实际已删除的任务 UUID。 */
+  removed: string[];
+}
+
 /** 包含任务摘要和已有对话的 JSON 任务详情。 */
 export interface Thread extends ThreadSummary {
   /** `turns` 按发送顺序返回任务内的各轮消息。 */

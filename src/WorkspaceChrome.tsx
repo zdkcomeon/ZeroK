@@ -1,5 +1,5 @@
 import {
-  Archive, ArchiveRestore, ArrowUp, BookOpen, Cable, Check, ChevronDown, ChevronRight, CircleAlert, Command, Copy,
+  Archive, ArrowUp, BookOpen, Cable, Check, ChevronDown, ChevronRight, CircleAlert, Command, Copy,
   ExternalLink, Folder, FolderOpen, HardDrive, MessageSquare, PanelLeft, Plus, Search, Settings, Square, SquareCheck,
   Trash2, X,
 } from "lucide-react";
@@ -145,12 +145,11 @@ interface SidebarProps {
   onSwitchWorkspace: (id: string) => void;
   onProviders: () => void;
   onSettings: () => void;
+  onArchivedChats: () => void;
   removeWorkspaces: (ids: string[]) => Promise<void>;
   tasks: ThreadSummary[];
   selectedId: string | null;
   onSelect: (id: string) => void;
-  showArchived: boolean;
-  setShowArchived: (next: boolean) => void;
   archiveThreads: (ids: string[], archived: boolean) => Promise<void>;
 }
 
@@ -205,7 +204,7 @@ function taskDate(timestamp: number) {
 
 export function Sidebar(props: SidebarProps) {
   const { workspace, workspaces, error, historyError, historyLoading, open, searchOpen, toggleSearch, onNew, onClose, onWorkspace,
-    onSwitchWorkspace, onProviders, onSettings, removeWorkspaces, tasks, selectedId, onSelect, showArchived, setShowArchived, archiveThreads } = props;
+    onSwitchWorkspace, onProviders, onSettings, onArchivedChats, removeWorkspaces, tasks, selectedId, onSelect, archiveThreads } = props;
   const [filter, setFilter] = useState("");
   const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(null);
   const [checkedTaskIds, setCheckedTaskIds] = useState<string[]>([]);
@@ -230,7 +229,7 @@ export function Sidebar(props: SidebarProps) {
   }, [tasks]);
   useEffect(() => {
     setCheckedTaskIds([]);
-  }, [showArchived, workspace?.id]);
+  }, [workspace?.id]);
   const query = searchOpen ? filter.trim().toLowerCase() : "";
   const matches = query ? tasks.filter((task) => task.title.toLowerCase().includes(query)) : tasks;
   const allTasksChecked = matches.length > 0 && matches.every((task) => checkedTaskIds.includes(task.id));
@@ -322,10 +321,10 @@ export function Sidebar(props: SidebarProps) {
       },
       {
         id: "archive",
-        label: showArchived ? "恢复任务" : "归档任务",
-        icon: showArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />,
-        disabled: archiveBusy || (!showArchived && task.status === "running"),
-        onSelect: () => { void applyArchive(!showArchived, [task.id]); },
+        label: "归档任务",
+        icon: <Archive size={14} />,
+        disabled: archiveBusy || task.status === "running",
+        onSelect: () => { void applyArchive(true, [task.id]); },
       },
     ]);
   }
@@ -404,11 +403,10 @@ export function Sidebar(props: SidebarProps) {
       </nav>
       <div className="task-list">
         <div className="task-list-heading">
-          <span>{showArchived ? "已归档" : "任务记录"}</span>
+          <span>任务记录</span>
           <div className="task-list-actions">
-            <button type="button" className="text-button" disabled={!workspace || archiveBusy}
-              onClick={() => setShowArchived(!showArchived)}>
-              {showArchived ? "返回任务" : "查看归档"}
+            <button type="button" className="text-button" disabled={!workspace} onClick={onArchivedChats}>
+              已归档
             </button>
           </div>
         </div>
@@ -418,10 +416,8 @@ export function Sidebar(props: SidebarProps) {
               {allTasksChecked ? "取消全选" : "全选"}
             </button>
             <button type="button" className="text-button" disabled={archiveBusy || checkedTaskIds.length === 0}
-              onClick={() => void applyArchive(!showArchived)}>
-              {showArchived
-                ? <><ArchiveRestore size={13} />恢复{checkedTaskIds.length ? ` (${checkedTaskIds.length})` : ""}</>
-                : <><Archive size={13} />归档{checkedTaskIds.length ? ` (${checkedTaskIds.length})` : ""}</>}
+              onClick={() => void applyArchive(true)}>
+              <Archive size={13} />归档{checkedTaskIds.length ? ` (${checkedTaskIds.length})` : ""}
             </button>
           </div>
         )}
@@ -451,7 +447,7 @@ export function Sidebar(props: SidebarProps) {
         ) : (
           <div className="tasks-empty">
             <MessageSquare size={15} />
-            <span>{historyError || (query ? "没有匹配的任务" : error ? "任务记录不可用" : showArchived ? "还没有归档任务" : "还没有任务")}</span>
+            <span>{historyError || (query ? "没有匹配的任务" : error ? "任务记录不可用" : "还没有任务")}</span>
           </div>
         )}
       </div>

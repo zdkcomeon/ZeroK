@@ -468,6 +468,161 @@ code, kbd, pre { font-family: var(--mono); }
   font-size: 14px;
   line-height: 1.5;
 }
+.settings-archived { max-width: 860px; }
+.archived-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+.archived-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--subtle);
+  color: var(--quiet);
+}
+.archived-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+.archived-toolbar select {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--subtle);
+  color: var(--text);
+  font-size: 13px;
+}
+.archived-error {
+  margin: 0 0 14px;
+  color: #c15f4f;
+  font-size: 13px;
+}
+.archived-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 120px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.archived-group + .archived-group { margin-top: 28px; }
+.archived-group-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.archived-group-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.archived-group-title strong {
+  font-size: 15px;
+  font-weight: 650;
+}
+.archived-group-title span {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.archived-group-menu { position: relative; }
+.archived-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 5;
+  min-width: 148px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px #00000033;
+  display: grid;
+  gap: 2px;
+}
+.archived-menu button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 13px;
+}
+.archived-menu button:hover:not(:disabled) { background: var(--hover); }
+.archived-menu button.is-danger { color: #e07060; }
+.archived-menu button.is-danger:hover:not(:disabled) { background: #e0706018; }
+.archived-rows { display: flex; flex-direction: column; }
+.archived-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.archived-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.archived-row-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 550;
+}
+.archived-row-copy span {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.archived-row-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+.archived-action {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+.archived-action:hover:not(:disabled) { background: var(--hover); }
+.archived-action.is-danger {
+  border-color: transparent;
+  color: #e07060;
+}
+.archived-action.is-danger:hover:not(:disabled) { background: #e0706018; }
+.archived-action:disabled { opacity: .55; }
+:root[data-theme="dark"] .archived-error { color: #ffb8a9; }
+:root[data-theme="dark"] .archived-menu button.is-danger,
+:root[data-theme="dark"] .archived-action.is-danger { color: #ffb8a9; }
+:root[data-theme="dark"] .archived-menu button.is-danger:hover:not(:disabled),
+:root[data-theme="dark"] .archived-action.is-danger:hover:not(:disabled) { background: #ffb8a918; }
 :root[data-font-size="small"] .shell { zoom: .92; }
 :root[data-font-size="large"] .shell { zoom: 1.1; }
 :root[data-font-family="serif"] .settings-preview,
@@ -497,6 +652,13 @@ code, kbd, pre { font-family: var(--mono); }
   }
   .settings-row-control select,
   .settings-link-button { width: 100%; }
+  .archived-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .archived-row-actions { width: 100%; }
+  .archived-action { flex: 1; }
 }
 
 .main-panel {

@@ -11,9 +11,11 @@ import { runAgent, safeError } from "./agent";
 import { runCodexAgent } from "./codex-agent";
 import { openDatabase } from "./database";
 import { createInteractions, readDecision } from "./interactions";
+import { normalizePreferences } from "../shared/preferences";
 import { migrateProvidersFromDatabase, openProviderStore, providerRoutes, providerRuntime } from "./providers";
 import { createSessionStore } from "./session-store";
 import { openThreadStore, publicThread, uuidPattern, type StoredThread } from "./store";
+import { readUiPreferences, writeUiPreferences } from "./user-config";
 import { browseDirectories, describeWorkspace, openWorkspaceStore, workspaceDirectory, workspacePath } from "./workspaces";
 
 const appRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -93,6 +95,23 @@ api.use((req, res, next) => {
 });
 api.use(express.json({ limit: "256kb" }));
 api.use("/providers", providerRoutes(providerStore));
+
+api.get("/preferences", (_req, res) => {
+  res.json(readUiPreferences(dataRoot));
+});
+api.put("/preferences", (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const preferences = normalizePreferences(req.body);
+    writeUiPreferences(dataRoot, preferences);
+    console.info(`user_preferences.saved requestId=${requestId} theme=${preferences.theme} fontFamily=${preferences.fontFamily} fontSize=${preferences.fontSize} elapsedMs=${Date.now() - startedAt}`);
+    res.json(preferences);
+  } catch (error) {
+    console.error(`user_preferences.save_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
 
 api.get("/directories", async (req, res) => {
   const requestId = randomUUID();
@@ -202,6 +221,36 @@ api.post("/threads/archive", async (req, res) => {
     res.json({ updated: threads.map((thread) => thread.id), threads });
   } catch (error) {
     console.error(`Task archive failed requestId=${requestId} workspaceId=${workspace.id} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+api.post("/threads/remove", async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (!workspace) return;
+  const rawIds = Array.isArray(req.body?.ids) ? req.body.ids as unknown[] : [];
+  const ids = [...new Set(rawIds.filter((id): id is string => typeof id === "string" && uuidPattern.test(id)))];
+  console.info(`Task remove started requestId=${requestId} workspaceId=${workspace.id} count=${ids.length}`);
+  if (ids.length === 0) {
+    console.warn(`Task remove rejected empty ids requestId=${requestId} elapsedMs=${Date.now() - startedAt}`);
+    res.status(400).json({ error: "请选择要删除的任务。" });
+    return;
+  }
+  try {
+    const store = await threadStore(workspace);
+    if (activeRun) {
+      const running = ids.some((id) => store.get(id)?.status === "running");
+      if (running) {
+        res.status(409).json({ error: "运行中的任务无法删除，请先停止后再试。" });
+        return;
+      }
+    }
+    const removed = store.remove(ids);
+    console.info(`Task remove finished requestId=${requestId} workspaceId=${workspace.id} removed=${removed.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json({ removed });
+  } catch (error) {
+    console.error(`Task remove failed requestId=${requestId} workspaceId=${workspace.id} elapsedMs=${Date.now() - startedAt}`, error);
     throw error;
   }
 });

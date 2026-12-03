@@ -1,12 +1,10 @@
-export type Theme = "system" | "light" | "dark";
-export type FontFamily = "system" | "sans" | "serif" | "mono";
-export type FontSize = "small" | "medium" | "large";
+import {
+  defaultPreferences, isFontFamily, isFontSize, isTheme, normalizePreferences,
+  type AppPreferences, type FontFamily, type FontSize, type Theme,
+} from "../shared/preferences";
+import { get, post } from "./api";
 
-export interface AppPreferences {
-  theme: Theme;
-  fontFamily: FontFamily;
-  fontSize: FontSize;
-}
+export type { AppPreferences, FontFamily, FontSize, Theme };
 
 export const preferencesStorageKey = "zerok.preferences";
 /** @deprecated kept for migrating older installs */
@@ -38,35 +36,10 @@ const fontStacks: Record<FontFamily, string> = {
   mono: `"SF Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace`,
 };
 
-const defaultPreferences: AppPreferences = {
-  theme: "system",
-  fontFamily: "system",
-  fontSize: "medium",
-};
-
-function isTheme(value: unknown): value is Theme {
-  return value === "system" || value === "light" || value === "dark";
-}
-
-function isFontFamily(value: unknown): value is FontFamily {
-  return value === "system" || value === "sans" || value === "serif" || value === "mono";
-}
-
-function isFontSize(value: unknown): value is FontSize {
-  return value === "small" || value === "medium" || value === "large";
-}
-
 export function readPreferences(): AppPreferences {
   try {
     const raw = localStorage.getItem(preferencesStorageKey);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<AppPreferences>;
-      return {
-        theme: isTheme(parsed.theme) ? parsed.theme : defaultPreferences.theme,
-        fontFamily: isFontFamily(parsed.fontFamily) ? parsed.fontFamily : defaultPreferences.fontFamily,
-        fontSize: isFontSize(parsed.fontSize) ? parsed.fontSize : defaultPreferences.fontSize,
-      };
-    }
+    if (raw) return normalizePreferences(JSON.parse(raw));
     const legacy = localStorage.getItem(themeStorageKey);
     if (isTheme(legacy)) return { ...defaultPreferences, theme: legacy };
   } catch {
@@ -101,10 +74,31 @@ export function applyPreferences(preferences: AppPreferences = readPreferences()
 }
 
 export function updatePreferences(patch: Partial<AppPreferences>): AppPreferences {
-  const next = { ...readPreferences(), ...patch };
+  const next = normalizePreferences({ ...readPreferences(), ...patch });
   writePreferences(next);
   applyPreferences(next);
+  void persistPreferences(next).catch(() => {
+    // Local cache remains; next successful sync will rewrite config.toml.
+  });
   return next;
 }
 
+export async function loadPreferencesFromServer(): Promise<AppPreferences> {
+  const local = readPreferences();
+  const remote = normalizePreferences(await get<AppPreferences>("/preferences"));
+  const remoteIsDefault = JSON.stringify(remote) === JSON.stringify(defaultPreferences);
+  const localHasCustom = JSON.stringify(local) !== JSON.stringify(defaultPreferences);
+  const next = remoteIsDefault && localHasCustom ? local : remote;
+  writePreferences(next);
+  applyPreferences(next);
+  if (remoteIsDefault && localHasCustom) await persistPreferences(next);
+  return next;
+}
+
+async function persistPreferences(preferences: AppPreferences) {
+  await post("/preferences", preferences, "PUT");
+}
+
 applyPreferences();
+
+export { isFontFamily, isFontSize, isTheme, normalizePreferences };
