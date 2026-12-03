@@ -7,6 +7,7 @@ import { agentModes, type Agent, type Mode } from "../shared/protocol";
 import { defaultProviderId, providerIsReady, type ProviderProfile } from "../shared/providers";
 import { Composer } from "./Composer";
 import { ProviderSettings } from "./ProviderSettings";
+import { SettingsPanel } from "./SettingsPanel";
 import { Transcript } from "./Transcript";
 import { Sidebar, WorkspaceDialog, WorkspaceDropdown } from "./WorkspaceChrome";
 import { useWorkspace } from "./useWorkspace";
@@ -37,7 +38,7 @@ function App() {
   const { workspace, workspaces, providers, summaries, selectedId, active, connectionError, threadError, notice, thread } = state;
   const [sidebarOpen, setSidebarOpen] = useState(() => !matchMedia(mobileQuery).matches);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [panel, setPanel] = useState<"workspace" | "providers" | null>(null);
+  const [panel, setPanel] = useState<"workspace" | "providers" | "settings" | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [settings, setSettings] = useState<Record<string, ComposerPreference>>({});
   const field = useRef<HTMLTextAreaElement>(null);
@@ -160,6 +161,7 @@ function App() {
         historyLoading={state.historyLoading} open={sidebarOpen} searchOpen={searchOpen}
         toggleSearch={() => searchOpen ? setSearchOpen(false) : openSearch()} tasks={summaries} selectedId={selectedId}
         onNew={newTask} onClose={() => setSidebarOpen(false)} onWorkspace={() => setPanel("workspace")} onProviders={() => setPanel("providers")}
+        onSettings={() => setPanel("settings")}
         onSwitchWorkspace={(id) => switchWorkspace(id, false)}
         onSelect={(id) => { state.select(id); setSearchOpen(false); closeMobileSidebar(); }}
         removeWorkspaces={async (ids) => { await state.removeWorkspaces(ids); }}
@@ -253,6 +255,11 @@ function App() {
         <ProviderSettings profiles={providers} selectedId={provider?.id} close={() => setPanel(null)}
           choose={!selectedId || usesClaude ? chooseProvider : undefined} save={state.saveProvider} remove={state.removeProvider} />
       )}
+      <SettingsPanel
+        open={panel === "settings"}
+        close={() => setPanel((current) => current === "settings" ? null : current)}
+        onOpenProviders={() => setPanel("providers")}
+      />
     </div>
   );
 }

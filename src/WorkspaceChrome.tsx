@@ -1,12 +1,12 @@
 import {
   Archive, ArchiveRestore, ArrowUp, BookOpen, Cable, Check, ChevronDown, ChevronRight, CircleAlert, Command, Copy,
-  ExternalLink, Folder, FolderOpen, HardDrive, MessageSquare, PanelLeft, Plus, Search, Square, SquareCheck, SunMoon,
+  ExternalLink, Folder, FolderOpen, HardDrive, MessageSquare, PanelLeft, Plus, Search, Settings, Square, SquareCheck,
   Trash2, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { DirectoryListing, ThreadSummary, Workspace } from "../shared/protocol";
 import { get } from "./api";
-import { applyTheme, readTheme, themeStorageKey, type Theme } from "./theme";
+import { applyPreferences, readPreferences } from "./theme";
 
 export function WorkspaceDropdown({
   workspace,
@@ -144,6 +144,7 @@ interface SidebarProps {
   onWorkspace: () => void;
   onSwitchWorkspace: (id: string) => void;
   onProviders: () => void;
+  onSettings: () => void;
   removeWorkspaces: (ids: string[]) => Promise<void>;
   tasks: ThreadSummary[];
   selectedId: string | null;
@@ -204,27 +205,21 @@ function taskDate(timestamp: number) {
 
 export function Sidebar(props: SidebarProps) {
   const { workspace, workspaces, error, historyError, historyLoading, open, searchOpen, toggleSearch, onNew, onClose, onWorkspace,
-    onSwitchWorkspace, onProviders, removeWorkspaces, tasks, selectedId, onSelect, showArchived, setShowArchived, archiveThreads } = props;
+    onSwitchWorkspace, onProviders, onSettings, removeWorkspaces, tasks, selectedId, onSelect, showArchived, setShowArchived, archiveThreads } = props;
   const [filter, setFilter] = useState("");
-  const [theme, setTheme] = useState<Theme>(readTheme);
   const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(null);
   const [checkedTaskIds, setCheckedTaskIds] = useState<string[]>([]);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [actionError, setActionError] = useState("");
   useEffect(() => {
+    applyPreferences(readPreferences());
     const systemTheme = matchMedia("(prefers-color-scheme: dark)");
-    const update = () => applyTheme(theme);
-    update();
+    const update = () => {
+      if (readPreferences().theme === "system") applyPreferences();
+    };
     systemTheme.addEventListener("change", update);
     return () => systemTheme.removeEventListener("change", update);
-  }, [theme]);
-  useEffect(() => {
-    const update = (event: StorageEvent) => {
-      if (event.key === themeStorageKey || event.key === null) setTheme(readTheme());
-    };
-    window.addEventListener("storage", update);
-    return () => window.removeEventListener("storage", update);
   }, []);
   useEffect(() => {
     if (selectedId && workspace?.id) setExpandedWorkspaceId(workspace.id);
@@ -403,6 +398,9 @@ export function Sidebar(props: SidebarProps) {
         <button type="button" className="nav-item" onClick={onProviders}>
           <Cable size={16} /><span>模型提供商</span>
         </button>
+        <button type="button" className="nav-item" onClick={onSettings}>
+          <Settings size={16} /><span>设置</span>
+        </button>
       </nav>
       <div className="task-list">
         <div className="task-list-heading">
@@ -457,19 +455,6 @@ export function Sidebar(props: SidebarProps) {
           </div>
         )}
       </div>
-      <label className="theme-selector">
-        <SunMoon size={16} /><span>主题</span>
-        <select aria-label="主题" value={theme} onChange={(event) => {
-          const value = event.target.value as Theme;
-          setTheme(value);
-          applyTheme(value);
-          try { localStorage.setItem(themeStorageKey, value); } catch { /* Keep the choice for this session. */ }
-        }}>
-          <option value="system">跟随系统</option>
-          <option value="light">白天</option>
-          <option value="dark">黑夜</option>
-        </select>
-      </label>
       <button type="button" className="local-card" onClick={onWorkspace} aria-label="查看本机工作区">
         <span className="local-icon"><HardDrive size={17} /></span>
         <span className="local-copy"><strong>本机工作区</strong>

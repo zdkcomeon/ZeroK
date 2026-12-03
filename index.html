@@ -5,8 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script>
       try {
-        const theme = localStorage.getItem("zerok.theme");
+        const raw = localStorage.getItem("zerok.preferences");
+        const prefs = raw ? JSON.parse(raw) : null;
+        const theme = prefs && (prefs.theme === "light" || prefs.theme === "dark" || prefs.theme === "system")
+          ? prefs.theme
+          : (localStorage.getItem("zerok.theme") || "system");
         document.documentElement.dataset.theme = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+        if (prefs && prefs.fontFamily) document.documentElement.dataset.fontFamily = prefs.fontFamily;
+        if (prefs && prefs.fontSize) document.documentElement.dataset.fontSize = prefs.fontSize;
       } catch {
         document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       }

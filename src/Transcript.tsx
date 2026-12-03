@@ -1,12 +1,12 @@
 import {
-  CircleAlert, CircleCheck, ChevronDown, FileCode2, LoaderCircle, MessageCircleQuestion, ShieldAlert, Terminal,
+  CircleAlert, ChevronDown, FileCode2, LoaderCircle, MessageCircleQuestion, ShieldAlert, Terminal,
 } from "lucide-react";
 import { isValidElement, memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { agents, type Decision, type Interaction, type Thread, type ToolPart } from "../shared/protocol";
+import { type Decision, type Interaction, type Thread, type ToolPart } from "../shared/protocol";
 import { defaultProviderId, modelLabel } from "../shared/providers";
-import { AgentGlyph, CopyButton } from "./WorkspaceChrome";
+import { CopyButton } from "./WorkspaceChrome";
 import type { ActiveTurn } from "./useWorkspace";
 
 function CodeBlock({ children }: { children?: ReactNode }) {
@@ -174,17 +174,23 @@ export function Transcript({ thread, active, respond }: TranscriptProps) {
           return (
             <section className="turn" key={turn.id}>
               <div className="user-row"><div className="user-message">{turn.prompt}</div></div>
-              <div className="assistant-header">
-                <span className="assistant-icon"><AgentGlyph size={19} /></span>
-                <strong>{agents[agent]}</strong>
-                {agent === "claude" ? (
-                  <span className="assistant-model">
-                    {turn.providerId && turn.providerId !== defaultProviderId && `${turn.providerName ?? "自定义提供商"} · `}
-                    {modelLabel(turn.providerId ?? defaultProviderId, turn.model)}
-                  </span>
-                ) : turn.model && <span className="assistant-model">{turn.model}</span>}
-              </div>
               <div className="assistant-content">
+                {!running && (
+                  <div className="turn-meta">
+                    {turn.status === "complete" && "已完成"}
+                    {turn.status === "stopped" && "已停止"}
+                    {turn.status === "error" && "本轮结束"}
+                    {turn.elapsedMs !== undefined && <span>用时 {Math.max(1, Math.round(turn.elapsedMs / 1_000))} 秒</span>}
+                    {agent === "claude" && (
+                      <span>
+                        {turn.providerId && turn.providerId !== defaultProviderId && `${turn.providerName ?? "自定义提供商"} · `}
+                        {modelLabel(turn.providerId ?? defaultProviderId, turn.model)}
+                      </span>
+                    )}
+                    {agent !== "claude" && turn.model && <span>{turn.model}</span>}
+                    {turn.costUsd !== undefined && turn.costUsd > 0 && <span>${turn.costUsd.toFixed(4)}</span>}
+                  </div>
+                )}
                 {turn.parts.map((part) => part.kind === "text"
                   ? (part.text && <MarkdownText key={part.id} text={part.text} />)
                   : <ToolActivity key={part.id} tool={part} />)}
@@ -200,15 +206,6 @@ export function Transcript({ thread, active, respond }: TranscriptProps) {
                   </div>
                 )}
                 {turn.error && <div className="turn-error" role="alert"><CircleAlert size={16} />{turn.error}</div>}
-                {!running && (
-                  <div className="turn-meta">
-                    {turn.status === "complete" && <><CircleCheck size={14} /> 已完成</>}
-                    {turn.status === "stopped" && "已停止"}
-                    {turn.status === "error" && "本轮结束"}
-                    {turn.elapsedMs !== undefined && <span>· {Math.max(1, Math.round(turn.elapsedMs / 1_000))} 秒</span>}
-                    {turn.costUsd !== undefined && turn.costUsd > 0 && <span>· ${turn.costUsd.toFixed(4)}</span>}
-                  </div>
-                )}
               </div>
             </section>
           );

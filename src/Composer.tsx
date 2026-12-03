@@ -55,7 +55,7 @@ export function Composer(props: Props) {
   useLayoutEffect(() => {
     if (!field.current) return;
     field.current.style.height = "auto";
-    field.current.style.height = `${Math.min(field.current.scrollHeight, 170)}px`;
+    field.current.style.height = `${Math.min(field.current.scrollHeight, followUp ? 160 : 220)}px`;
   }, [field, value, followUp]);
 
   function submit(event: FormEvent) {
@@ -70,14 +70,14 @@ export function Composer(props: Props) {
   }
 
   return (
-    <form className="composer" onSubmit={submit}>
+    <form className={`composer${followUp ? " is-follow-up" : " is-welcome"}`} onSubmit={submit}>
       <textarea
         ref={field}
         aria-label="任务输入"
         placeholder={followUp ? "继续这个任务，或补充更多细节…" : "描述任务，或询问关于这个项目的问题…"}
         value={value}
         maxLength={maxPromptLength}
-        rows={2}
+        rows={followUp ? 2 : 3}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={onKeyDown}
       />
@@ -123,17 +123,19 @@ export function Composer(props: Props) {
             <ChevronDown size={13} className="select-chevron" />
           </label>
         </div>
-        {branch && <BranchTag branch={branch} />}
-        {running ? (
-          <button className="send-button stop-button" type="button" aria-label="停止任务" title="停止任务"
-            onClick={onStop} disabled={stopping || !stopAvailable}>
-            <Square size={13} fill="currentColor" />
-          </button>
-        ) : (
-          <button className="send-button" type="submit" disabled={!canSend} aria-label="发送任务" title="发送任务">
-            <ArrowUp size={20} strokeWidth={2.3} />
-          </button>
-        )}
+        <div className="composer-actions">
+          {branch && <BranchTag branch={branch} />}
+          {running ? (
+            <button className="send-button stop-button" type="button" aria-label="停止任务" title="停止任务"
+              onClick={onStop} disabled={stopping || !stopAvailable}>
+              <Square size={13} fill="currentColor" />
+            </button>
+          ) : (
+            <button className="send-button" type="submit" disabled={!canSend} aria-label="发送任务" title="发送任务">
+              <ArrowUp size={20} strokeWidth={2.3} />
+            </button>
+          )}
+        </div>
       </div>
     </form>
   );
