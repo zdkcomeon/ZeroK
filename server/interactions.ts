@@ -31,6 +31,10 @@ export function createInteractions(emit: (event: StreamEvent) => void, runSignal
 
     const id = randomUUID();
     let interaction: Interaction;
+    // MCP tools are already gated by ZeroK's enabled mcp.json list at agent start.
+    if (name.startsWith("mcp__")) {
+      return { behavior: "allow", updatedInput: input };
+    }
     if (name === "AskUserQuestion") {
       if (!Array.isArray(input.questions) || !input.questions.length || input.questions.length > 4
         || !input.questions.every(isQuestion)) {

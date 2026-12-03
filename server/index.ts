@@ -8,11 +8,14 @@ import express, { type ErrorRequestHandler, type Response } from "express";
 import { agentModes, agents, maxPromptLength, modes, type Agent, type Mode, type StreamEvent, type Turn } from "../shared/protocol";
 import { runAgent, safeError } from "./agent";
 import { runCodexAgent } from "./codex-agent";
+import { buildContextUsage } from "./context-usage";
 import { openDatabase } from "./database";
 import { createInteractions, readDecision } from "./interactions";
 import { normalizeMcpConfig, normalizeSkillsConfig } from "../shared/extensions";
 import { normalizePreferences } from "../shared/preferences";
 import { normalizeProfile } from "../shared/profile";
+import { discoverExternalMcp, importDiscoveredMcp } from "./mcp-discover";
+import { discoverExternalSkills, importDiscoveredSkills } from "./skills-discover";
 import { migrateProvidersFromDatabase, openProviderStore, providerRoutes, providerRuntime } from "./providers";
 import { createSessionStore } from "./session-store";
 import { openThreadStore, publicThread, uuidPattern, type StoredThread } from "./store";
@@ -148,6 +151,33 @@ api.put("/mcp", (req, res) => {
     throw error;
   }
 });
+api.get("/mcp/discover", (_req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const result = discoverExternalMcp(dataRoot);
+    console.info(`mcp_discover.scanned requestId=${requestId} sources=${result.sources.length} servers=${result.servers.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json(result);
+  } catch (error) {
+    console.error(`mcp_discover.scan_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+api.post("/mcp/import", (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const keys = Array.isArray(req.body?.keys)
+      ? req.body.keys.filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0)
+      : undefined;
+    const result = importDiscoveredMcp(dataRoot, keys);
+    console.info(`mcp_discover.import_ok requestId=${requestId} imported=${result.imported} skipped=${result.skipped} elapsedMs=${Date.now() - startedAt}`);
+    res.json(result);
+  } catch (error) {
+    console.error(`mcp_discover.import_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
 api.get("/skills", (_req, res) => {
   res.json(readSkillsConfig(dataRoot));
 });
@@ -161,6 +191,33 @@ api.put("/skills", (req, res) => {
     res.json(config);
   } catch (error) {
     console.error(`user_skills.save_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+api.get("/skills/discover", (_req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const result = discoverExternalSkills(dataRoot);
+    console.info(`skills_discover.scanned requestId=${requestId} sources=${result.sources.length} skills=${result.skills.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json(result);
+  } catch (error) {
+    console.error(`skills_discover.scan_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+api.post("/skills/import", (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const keys = Array.isArray(req.body?.keys)
+      ? req.body.keys.filter((item: unknown): item is string => typeof item === "string" && item.trim().length > 0)
+      : undefined;
+    const result = importDiscoveredSkills(dataRoot, keys);
+    console.info(`skills_discover.import_ok requestId=${requestId} imported=${result.imported} skipped=${result.skipped} linked=${result.linked} elapsedMs=${Date.now() - startedAt}`);
+    res.json(result);
+  } catch (error) {
+    console.error(`skills_discover.import_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
     throw error;
   }
 });
@@ -318,6 +375,43 @@ api.get("/threads/:threadId", async (req, res) => {
   res.json(publicThread(thread));
 });
 
+/** 会话上下文用量估算：系统提示 / 工具 / 规则 / Skills / MCP / 会话。 */
+api.get("/context-usage", async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (!workspace) return;
+  const threadId = typeof req.query.threadId === "string" ? req.query.threadId : "";
+  const draft = typeof req.query.draft === "string" ? req.query.draft.slice(0, maxPromptLength) : "";
+  try {
+    let thread;
+    if (threadId) {
+      if (!uuidPattern.test(threadId)) {
+        res.status(400).json({ error: "任务 ID 无效。" });
+        return;
+      }
+      const store = await threadStore(workspace);
+      thread = store.get(threadId);
+      if (!thread) {
+        res.status(404).json({ error: "找不到这项任务。" });
+        return;
+      }
+    }
+    const report = buildContextUsage({
+      dataRoot,
+      workspaceId: workspace.id,
+      workspacePath: workspace.path,
+      thread: thread ? publicThread(thread) : undefined,
+      draft,
+    });
+    console.info(`context_usage.ok requestId=${requestId} workspaceId=${workspace.id} threadId=${threadId || "-"} percent=${report.percent} elapsedMs=${Date.now() - startedAt}`);
+    res.json(report);
+  } catch (error) {
+    console.error(`context_usage.failed requestId=${requestId} workspaceId=${workspace.id} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+
 let activeRun: {
   turnId: string;
   controller: AbortController;
@@ -446,7 +540,13 @@ api.post("/threads/:threadId/turns", async (req, res) => {
         skills: readSkillsConfig(dataRoot),
       });
     } else {
-      await runCodexAgent({ ...runOptions, signal: controller.signal });
+      await runCodexAgent({
+        ...runOptions,
+        signal: controller.signal,
+        dataRoot,
+        mcpServers: readMcpConfig(dataRoot).servers,
+        skills: readSkillsConfig(dataRoot),
+      });
     }
   } catch (error) {
     turn.status = "error";

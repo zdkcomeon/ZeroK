@@ -2,6 +2,7 @@ import { ArrowUp, Bot, Cable, ChevronDown, Cpu, GitBranch, ShieldCheck, Square }
 import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { agentModes, agents, maxPromptLength, modes, type Agent, type Mode } from "../shared/protocol";
 import { modelLabel, providerIsReady, type ProviderProfile } from "../shared/providers";
+import { ContextUsageButton } from "./ContextUsage";
 
 function BranchTag({ branch }: { branch: string }) {
   const textRef = useRef<HTMLSpanElement>(null);
@@ -40,6 +41,8 @@ interface Props {
   mode: Mode;
   setMode: (mode: Mode) => void;
   branch?: string | null;
+  workspaceId?: string | null;
+  threadId?: string | null;
   running: boolean;
   stopping: boolean;
   stopAvailable: boolean;
@@ -50,7 +53,7 @@ interface Props {
 
 export function Composer(props: Props) {
   const { value, onChange, onSend, onStop, agent, setAgent, providers, provider, setProvider, model, setModel, mode, setMode,
-    branch, running, stopping, stopAvailable, disabled, field, followUp } = props;
+    branch, workspaceId, threadId, running, stopping, stopAvailable, disabled, field, followUp } = props;
   const canSend = value.trim() && !running && !disabled;
   useLayoutEffect(() => {
     if (!field.current) return;
@@ -125,6 +128,9 @@ export function Composer(props: Props) {
         </div>
         <div className="composer-actions">
           {branch && <BranchTag branch={branch} />}
+          {workspaceId && (
+            <ContextUsageButton workspaceId={workspaceId} threadId={threadId} draft={value} />
+          )}
           {running ? (
             <button className="send-button stop-button" type="button" aria-label="停止任务" title="停止任务"
               onClick={onStop} disabled={stopping || !stopAvailable}>

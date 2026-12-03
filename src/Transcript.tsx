@@ -4,7 +4,9 @@ import {
 import { isValidElement, memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { type Decision, type Interaction, type Thread, type ToolPart } from "../shared/protocol";
+import {
+  type Decision, type Interaction, type Part, type ThinkingPart, type Thread, type ToolPart, type Turn,
+} from "../shared/protocol";
 import { modelLabel } from "../shared/providers";
 import { CopyButton } from "./WorkspaceChrome";
 import type { ActiveTurn } from "./useWorkspace";
@@ -41,20 +43,183 @@ const toolStatuses = {
   running: "运行中", done: "已完成", failed: "未完成", stopped: "已停止", unknown: "结果未返回",
 };
 
+/** Cursor 风格时长：2s / 2m 10s */
+function formatDuration(ms?: number) {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return undefined;
+  const total = Math.max(1, Math.round(ms / 1_000));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
+}
+
+function formatSeconds(ms?: number) {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return undefined;
+  return Math.max(1, Math.round(ms / 1_000));
+}
+
+function summarizeTools(tools: ToolPart[]) {
+  let reads = 0;
+  let searches = 0;
+  let edits = 0;
+  let commands = 0;
+  let others = 0;
+  for (const tool of tools) {
+    if (tool.name === "Read" || tool.name === "Glob") reads += 1;
+    else if (tool.name === "Grep") searches += 1;
+    else if (tool.name === "Edit" || tool.name === "Write") edits += 1;
+    else if (tool.name === "Bash") commands += 1;
+    else others += 1;
+  }
+  const bits: string[] = [];
+  if (reads) bits.push(`已探索 ${reads} 个文件`);
+  if (searches) bits.push(`${searches} 次搜索`);
+  if (edits) bits.push(`已编辑 ${edits} 个文件`);
+  if (commands) bits.push(`运行了 ${commands} 个命令`);
+  if (others) bits.push(`${others} 个工具`);
+  return bits.join(", ") || `调用了 ${tools.length} 个工具`;
+}
+
 const ToolActivity = memo(function ToolActivity({ tool }: { tool: ToolPart }) {
   return (
-    <details className="tool-activity">
+    <details className="trail-tool">
       <summary>
-        <span className="tool-icon">{tool.name === "Bash" ? <Terminal size={15} /> : <FileCode2 size={15} />}</span>
-        <strong>{toolLabels[tool.name] ?? tool.name}</strong><code>{tool.name}</code>
-        <span className={`tool-status ${tool.status}`}>
-          {tool.status === "running" && <LoaderCircle size={12} className="spin" />}{toolStatuses[tool.status]}
+        <span className="trail-tool-icon">{tool.name === "Bash" ? <Terminal size={13} /> : <FileCode2 size={13} />}</span>
+        <span className="trail-tool-name">{toolLabels[tool.name] ?? tool.name}</span>
+        <code>{tool.name}</code>
+        <span className={`trail-tool-status ${tool.status}`}>
+          {tool.status === "running" && <LoaderCircle size={11} className="spin" />}{toolStatuses[tool.status]}
         </span>
-        <ChevronDown className="tool-chevron" size={14} />
+        <ChevronDown className="trail-chevron" size={13} />
       </summary>
-      <div className="tool-details">
+      <div className="trail-tool-details">
         <span>输入</span><pre>{tool.input}</pre>
         {tool.output && <><span>输出</span><pre>{tool.output}</pre></>}
+      </div>
+    </details>
+  );
+});
+
+const ThinkingRow = memo(function ThinkingRow({
+  parts, openDefault,
+}: {
+  parts: ThinkingPart[];
+  openDefault: boolean;
+}) {
+  const text = parts.map((part) => part.text.trim()).filter(Boolean).join("\n\n");
+  if (!text) return null;
+  const duration = formatDuration(parts.reduce((sum, part) => sum + (part.elapsedMs ?? 0), 0) || undefined);
+  return (
+    <details className="trail-row trail-thinking" {...(openDefault ? { open: true } : {})}>
+      <summary>
+        <span>{duration ? `思考了 ${duration}` : "思考过程"}</span>
+        <ChevronDown className="trail-chevron" size={14} />
+      </summary>
+      <div className="trail-thinking-body">{text}</div>
+    </details>
+  );
+});
+
+const ToolsRow = memo(function ToolsRow({
+  tools, openDefault,
+}: {
+  tools: ToolPart[];
+  openDefault: boolean;
+}) {
+  if (!tools.length) return null;
+  const running = tools.some((tool) => tool.status === "running");
+  return (
+    <details className="trail-row trail-tools" {...(openDefault || running ? { open: true } : {})}>
+      <summary>
+        <span>{summarizeTools(tools)}</span>
+        {running && <LoaderCircle size={12} className="spin trail-spin" />}
+        <ChevronDown className="trail-chevron" size={14} />
+      </summary>
+      <div className="trail-tools-body">
+        {tools.map((tool) => <ToolActivity key={tool.id} tool={tool} />)}
+      </div>
+    </details>
+  );
+});
+
+type RenderChunk =
+  | { type: "text"; part: Extract<Part, { kind: "text" }> }
+  | { type: "thinking"; parts: ThinkingPart[] }
+  | { type: "tools"; parts: ToolPart[] };
+
+function groupParts(parts: Part[]): RenderChunk[] {
+  const chunks: RenderChunk[] = [];
+  for (const part of parts) {
+    if (part.kind === "text") {
+      if (part.text.trim()) chunks.push({ type: "text", part });
+      continue;
+    }
+    if (part.kind === "thinking") {
+      const last = chunks.at(-1);
+      if (last?.type === "thinking") last.parts.push(part);
+      else chunks.push({ type: "thinking", parts: [part] });
+      continue;
+    }
+    const last = chunks.at(-1);
+    if (last?.type === "tools") last.parts.push(part);
+    else chunks.push({ type: "tools", parts: [part] });
+  }
+  return chunks;
+}
+
+/** 最终回答之前的思考 / 工具 / 中间文本，一并收进过程区。 */
+function splitProcessAndAnswer(chunks: RenderChunk[]) {
+  let lastProcess = -1;
+  for (let index = 0; index < chunks.length; index++) {
+    if (chunks[index].type !== "text") lastProcess = index;
+  }
+  if (lastProcess < 0) return { process: [] as RenderChunk[], answer: chunks };
+  return {
+    process: chunks.slice(0, lastProcess + 1),
+    answer: chunks.slice(lastProcess + 1),
+  };
+}
+
+function renderTrailChunk(chunk: RenderChunk, openDefault: boolean) {
+  if (chunk.type === "text") {
+    return <div key={chunk.part.id} className="trail-note">{chunk.part.text}</div>;
+  }
+  if (chunk.type === "thinking") {
+    return (
+      <ThinkingRow
+        key={`thinking-${chunk.parts[0].id}`}
+        parts={chunk.parts}
+        openDefault={openDefault}
+      />
+    );
+  }
+  return (
+    <ToolsRow
+      key={`work-${chunk.parts[0].id}`}
+      tools={chunk.parts}
+      openDefault={openDefault}
+    />
+  );
+}
+
+/** Cursor 风格：已工作一行收起，展开后是思考 / 工具摘要时间线。 */
+const ProcessTrail = memo(function ProcessTrail({
+  chunks, elapsedMs, running,
+}: {
+  chunks: RenderChunk[];
+  elapsedMs?: number;
+  running: boolean;
+}) {
+  if (!chunks.length) return null;
+  const duration = formatDuration(elapsedMs);
+  return (
+    <details className="trail-work" {...(running ? { open: true } : {})}>
+      <summary>
+        <span>{duration ? `已工作 用时 ${duration}` : running ? "工作中…" : "已工作"}</span>
+        <ChevronDown className="trail-chevron" size={14} />
+      </summary>
+      <div className="trail-work-body">
+        {chunks.map((chunk, index) => renderTrailChunk(chunk, running && index === chunks.length - 1))}
       </div>
     </details>
   );
@@ -89,8 +254,8 @@ function InteractionCard({ interaction, respond }: InteractionCardProps) {
     setError("");
     try {
       await respond(interaction.id, decision);
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "响应发送失败，请重试。");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "响应发送失败，请重试。");
       setBusy(false);
     }
   }
@@ -144,6 +309,53 @@ function InteractionCard({ interaction, respond }: InteractionCardProps) {
   );
 }
 
+function TurnBody({
+  turn, running, agent, interactions, respond,
+}: {
+  turn: Turn;
+  running: boolean;
+  agent: string;
+  interactions: Interaction[];
+  respond: (id: string, decision: Decision) => Promise<void>;
+}) {
+  const { process, answer } = splitProcessAndAnswer(groupParts(turn.parts));
+  return (
+    <>
+      {!running && (
+        <div className="turn-meta">
+          {turn.status === "complete" && "已完成"}
+          {turn.status === "stopped" && "已停止"}
+          {turn.status === "error" && "本轮结束"}
+          {turn.elapsedMs !== undefined && <span>用时 {formatSeconds(turn.elapsedMs)} 秒</span>}
+          {agent === "claude" && (
+            <span>
+              {turn.providerName ? `${turn.providerName} · ` : ""}
+              {modelLabel(turn.providerId ?? "", turn.model)}
+            </span>
+          )}
+          {agent !== "claude" && turn.model && <span>{turn.model}</span>}
+          {turn.costUsd !== undefined && turn.costUsd > 0 && <span>${turn.costUsd.toFixed(4)}</span>}
+        </div>
+      )}
+      <ProcessTrail chunks={process} elapsedMs={turn.elapsedMs} running={running} />
+      {answer.map((chunk) => chunk.type === "text"
+        ? <MarkdownText key={chunk.part.id} text={chunk.part.text} />
+        : null)}
+      {interactions.map((interaction) => (
+        <InteractionCard key={interaction.id} interaction={interaction} respond={respond} />
+      ))}
+      {running && interactions.length === 0 && (
+        <div className="working" role="status">
+          <LoaderCircle size={15} className="spin" />
+          {turn.parts.some((part) => part.kind === "thinking" && !part.text.trim()) ? "正在思考…"
+            : turn.parts.length ? "Agent 正在处理…" : "Agent 正在准备…"}
+        </div>
+      )}
+      {turn.error && <div className="turn-error" role="alert"><CircleAlert size={16} />{turn.error}</div>}
+    </>
+  );
+}
+
 interface TranscriptProps {
   thread: Thread;
   active: ActiveTurn | null;
@@ -175,37 +387,13 @@ export function Transcript({ thread, active, respond }: TranscriptProps) {
             <section className="turn" key={turn.id}>
               <div className="user-row"><div className="user-message">{turn.prompt}</div></div>
               <div className="assistant-content">
-                {!running && (
-                  <div className="turn-meta">
-                    {turn.status === "complete" && "已完成"}
-                    {turn.status === "stopped" && "已停止"}
-                    {turn.status === "error" && "本轮结束"}
-                    {turn.elapsedMs !== undefined && <span>用时 {Math.max(1, Math.round(turn.elapsedMs / 1_000))} 秒</span>}
-                    {agent === "claude" && (
-                      <span>
-                        {turn.providerName ? `${turn.providerName} · ` : ""}
-                        {modelLabel(turn.providerId ?? "", turn.model)}
-                      </span>
-                    )}
-                    {agent !== "claude" && turn.model && <span>{turn.model}</span>}
-                    {turn.costUsd !== undefined && turn.costUsd > 0 && <span>${turn.costUsd.toFixed(4)}</span>}
-                  </div>
-                )}
-                {turn.parts.map((part) => part.kind === "text"
-                  ? (part.text && <MarkdownText key={part.id} text={part.text} />)
-                  : <ToolActivity key={part.id} tool={part} />)}
-                {interactions.map((interaction) => (
-                  <InteractionCard key={interaction.id} interaction={interaction}
-                    respond={(id, decision) => respond(turn.id, id, decision)} />
-                ))}
-                {running && interactions.length === 0 && (
-                  <div className="working" role="status">
-                    <LoaderCircle size={15} className="spin" />
-                    {active?.stopping ? "正在停止…" : !active ? "任务正在运行，刷新可查看最新进度。"
-                      : turn.parts.length ? "Agent 正在处理…" : "Agent 正在准备…"}
-                  </div>
-                )}
-                {turn.error && <div className="turn-error" role="alert"><CircleAlert size={16} />{turn.error}</div>}
+                <TurnBody
+                  turn={turn}
+                  running={running}
+                  agent={agent}
+                  interactions={interactions}
+                  respond={(id, decision) => respond(turn.id, id, decision)}
+                />
               </div>
             </section>
           );

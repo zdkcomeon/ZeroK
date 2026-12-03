@@ -159,7 +159,8 @@ function App() {
     <Composer value={draft} onChange={setDraft} onSend={send} agent={agent} setAgent={(agent) => setPreference({ agent, mode: undefined })}
       providers={providers} provider={provider} setProvider={selectProvider}
       model={model} setModel={(model) => setPreference({ model })}
-      mode={mode} setMode={(mode) => setPreference({ mode })} branch={workspace?.branch} followUp={Boolean(selectedId)} field={field}
+      mode={mode} setMode={(mode) => setPreference({ mode })} branch={workspace?.branch}
+      workspaceId={workspace?.id} threadId={selectedId} followUp={Boolean(selectedId)} field={field}
       running={Boolean(ownRun)} stopAvailable={Boolean(ownRun?.ready)} stopping={Boolean(ownRun?.stopping)}
       disabled={Boolean((active && !ownRun) || connectionError || !workspace || (usesClaude && (!provider || !model)))}
       onStop={() => { if (ownRun) void state.stop(ownRun.turnId); }} />

@@ -173,6 +173,15 @@ export interface TextPart {
   text: string;
 }
 
+/** 模型扩展思考 / reasoning 摘要，回答页可折叠展示。 */
+export interface ThinkingPart {
+  kind: "thinking";
+  id: string;
+  text: string;
+  /** 该段思考耗时，毫秒；未知时省略。 */
+  elapsedMs?: number;
+}
+
 export interface ToolPart {
   kind: "tool";
   id: string;
@@ -182,7 +191,7 @@ export interface ToolPart {
   output?: string;
 }
 
-export type Part = TextPart | ToolPart;
+export type Part = TextPart | ThinkingPart | ToolPart;
 
 export interface Question {
   question: string;
@@ -212,7 +221,7 @@ export type StreamEvent =
 
 export function updateParts(parts: Part[], update: PartUpdate): Part[] {
   if (update.type === "delta") {
-    return parts.map((part) => part.kind === "text" && part.id === update.id
+    return parts.map((part) => (part.kind === "text" || part.kind === "thinking") && part.id === update.id
       ? { ...part, text: part.text + update.text }
       : part);
   }

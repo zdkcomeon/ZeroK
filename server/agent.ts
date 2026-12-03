@@ -7,6 +7,7 @@ import type { McpServerEntry, SkillsConfigFile } from "../shared/extensions";
 import { updateParts, type PartUpdate, type ToolPart, type Turn } from "../shared/protocol";
 import type { ProviderRuntime } from "./providers";
 import type { StoredThread } from "./store";
+import { zerokIdentityPrompt } from "./zerok-identity";
 
 const readTools = ["Read", "Glob", "Grep", "AskUserQuestion"];
 const editTools = ["Edit", "Write", "Bash"];
@@ -101,9 +102,11 @@ export async function runAgent(options: RunOptions) {
     emit(event);
   };
   const putText = (id: string, text: string) => update({ type: "part", part: { kind: "text", id, text } });
+  const putThinking = (id: string, text: string) => update({ type: "part", part: { kind: "thinking", id, text } });
   const tools = new Map<string, ToolPart>();
   let streamedMessage = "";
   const unfinishedTextIds: string[] = [];
+  const unfinishedThinkingIds: string[] = [];
   let lastApiError: string | undefined;
   let mirrorFailed = false;
   const rememberSession = (id: string) => {
@@ -128,11 +131,12 @@ export async function runAgent(options: RunOptions) {
         sessionStore,
         includePartialMessages: true,
         maxTurns: 30,
+        thinking: { type: "adaptive" },
         settingSources: skills.mode === "none" ? [] : ["user", "project"],
         strictMcpConfig: true,
         ...(hasMcp ? { mcpServers: sdkMcpServers } : {}),
         ...(skillOption ? { skills: skillOption } : {}),
-        systemPrompt: { type: "preset", preset: "claude_code" },
+        systemPrompt: { type: "preset", preset: "claude_code", append: zerokIdentityPrompt },
         permissionMode: "default",
         tools: turn.mode === "read" ? readTools : [...readTools, ...editTools],
         disallowedTools: [
@@ -160,12 +164,20 @@ export async function runAgent(options: RunOptions) {
         if (event.type === "message_start") {
           streamedMessage = event.message.id;
           unfinishedTextIds.length = 0;
+          unfinishedThinkingIds.length = 0;
         } else if (event.type === "content_block_start" && event.content_block.type === "text") {
           const id = `stream:${streamedMessage}:${event.index}`;
           unfinishedTextIds.push(id);
           putText(id, event.content_block.text);
+        } else if (event.type === "content_block_start" && event.content_block.type === "thinking") {
+          const id = `think:${streamedMessage}:${event.index}`;
+          unfinishedThinkingIds.push(id);
+          putThinking(id, "thinking" in event.content_block ? String(event.content_block.thinking ?? "") : "");
         } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
           update({ type: "delta", id: `stream:${streamedMessage}:${event.index}`, text: event.delta.text });
+        } else if (event.type === "content_block_delta" && event.delta.type === "thinking_delta") {
+          const chunk = "thinking" in event.delta ? String(event.delta.thinking ?? "") : "";
+          if (chunk) update({ type: "delta", id: `think:${streamedMessage}:${event.index}`, text: chunk });
         }
       } else if (message.type === "assistant") {
         if (message.error) lastApiError = assistantErrors[message.error] ?? message.error;
@@ -173,6 +185,12 @@ export async function runAgent(options: RunOptions) {
           if (block.type === "text") {
             const streamedId = message.message.id === streamedMessage ? unfinishedTextIds.shift() : undefined;
             putText(streamedId ?? `message:${message.uuid}:${index}`, block.text);
+          } else if (block.type === "thinking") {
+            const streamedId = message.message.id === streamedMessage ? unfinishedThinkingIds.shift() : undefined;
+            const text = "thinking" in block ? String(block.thinking ?? "") : "";
+            if (text.trim()) putThinking(streamedId ?? `think:${message.uuid}:${index}`, text);
+          } else if (block.type === "redacted_thinking") {
+            putThinking(`think-redacted:${message.uuid}:${index}`, "（思考内容已按模型策略隐藏）");
           } else if (block.type === "tool_use") {
             const tool: ToolPart = {
               kind: "tool", id: block.id, name: block.name, status: "running",

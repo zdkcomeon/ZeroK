@@ -1,6 +1,8 @@
 import { Codex, type ThreadItem } from "@openai/codex-sdk";
+import type { McpServerEntry, SkillsConfigFile } from "../shared/extensions";
 import { updateParts, type PartUpdate, type ToolPart, type Turn } from "../shared/protocol";
 import type { StoredThread } from "./store";
+import { buildCodexEnv, prepareCodexRuntime } from "./zerok-identity";
 
 interface CodexRunOptions {
   workspace: string;
@@ -9,6 +11,9 @@ interface CodexRunOptions {
   signal: AbortSignal;
   emit: (event: PartUpdate) => void;
   saveSession: () => void;
+  dataRoot: string;
+  mcpServers?: McpServerEntry[];
+  skills?: SkillsConfigFile;
 }
 
 function codexFailure(message: string) {
@@ -17,13 +22,18 @@ function codexFailure(message: string) {
   }
   if (/\b429\b|rate limit|usage limit/i.test(message)) return "Codex 已达到用量或速率限制，请稍后重试。";
   if (/session.*(?:not found|no longer exists)|no rollout found/i.test(message)) {
-    return "找不到这项任务的 Codex 会话。请确认 Codex 会话目录未变更。";
+    return "找不到这项任务的 Codex 会话。请新建任务后继续。";
   }
   return "Codex 执行失败。请检查本机 Codex 登录状态、模型配置和网络连接。";
 }
 
 function toPart(item: ThreadItem, redact: (value: string) => string): PartUpdate | undefined {
   if (item.type === "agent_message") return { type: "part", part: { kind: "text", id: item.id, text: redact(item.text) } };
+  if (item.type === "reasoning") {
+    const text = redact(item.text).trim();
+    if (!text) return;
+    return { type: "part", part: { kind: "thinking", id: item.id, text } };
+  }
 
   if (item.type !== "command_execution" && item.type !== "file_change") return;
   const status: ToolPart["status"] = item.status === "completed" ? "done" : item.status === "failed" ? "failed" : "running";
@@ -36,7 +46,10 @@ function toPart(item: ThreadItem, redact: (value: string) => string): PartUpdate
   } };
 }
 
-export async function runCodexAgent({ workspace, thread, turn, signal, emit, saveSession }: CodexRunOptions) {
+export async function runCodexAgent({
+  workspace, thread, turn, signal, emit, saveSession, dataRoot,
+  mcpServers = [], skills = { mode: "none", skills: [] },
+}: CodexRunOptions) {
   signal.throwIfAborted();
   const startedAt = Date.now();
   const context = `workspaceId=${thread.workspaceId} threadId=${thread.id} turnId=${turn.id}`;
@@ -45,11 +58,10 @@ export async function runCodexAgent({ workspace, thread, turn, signal, emit, sav
   const redact = (value: string) => secrets.reduce<string>(
     (text, secret) => secret ? text.replaceAll(secret, "[API 密钥]") : text, value,
   );
+  const codexHome = prepareCodexRuntime(dataRoot, mcpServers, skills);
   const codex = new Codex({
     codexPathOverride: process.env.ZEROK_CODEX_PATH?.trim() || undefined,
-    config: {
-      shell_environment_policy: { inherit: "core", ignore_default_excludes: false },
-    },
+    env: buildCodexEnv(codexHome),
   });
   const options = {
     workingDirectory: workspace,
@@ -58,7 +70,7 @@ export async function runCodexAgent({ workspace, thread, turn, signal, emit, sav
     approvalPolicy: "never",
   } as const;
   const sdkThread = previousId ? codex.resumeThread(previousId, options) : codex.startThread(options);
-  console.info(`Codex SDK run started ${context} mode=${turn.mode} resume=${Boolean(previousId)} promptLength=${turn.prompt.length}`);
+  console.info(`Codex SDK run started ${context} mode=${turn.mode} resume=${Boolean(previousId)} home=${codexHome} promptLength=${turn.prompt.length}`);
   let failure: string | undefined;
   let completed = false;
   let eventsRead = 0;

@@ -1,8 +1,9 @@
-import { Blocks, Pencil, Plus, Puzzle, Trash2, Wrench } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { Blocks, Download, LoaderCircle, Pencil, Plus, Puzzle, RefreshCw, Trash2, Wrench } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   defaultMcpConfig, defaultSkillsConfig, normalizeMcpConfig, normalizeSkillsConfig, parseArgsInput,
-  type McpConfigFile, type McpServerEntry, type McpTransport, type SkillEntry, type SkillsConfigFile,
+  type DiscoveredMcpServer, type DiscoveredSkill, type McpConfigFile, type McpDiscoverResult, type McpServerEntry,
+  type McpTransport, type SkillDiscoverResult, type SkillEntry, type SkillsConfigFile,
 } from "../shared/extensions";
 import { get, post } from "./api";
 
@@ -20,6 +21,12 @@ function emptySkill(): Omit<SkillEntry, "id"> {
   return { name: "", description: "", path: "", enabled: true };
 }
 
+function mcpSummary(server: Pick<McpServerEntry, "transport" | "command" | "args" | "url">) {
+  return server.transport === "stdio"
+    ? `${server.command}${server.args.length ? ` ${server.args.join(" ")}` : ""}`
+    : server.url;
+}
+
 export function McpSettingsSection() {
   const [config, setConfig] = useState<McpConfigFile>(defaultMcpConfig);
   const [draft, setDraft] = useState(emptyMcp);
@@ -28,6 +35,10 @@ export function McpSettingsSection() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [discover, setDiscover] = useState<McpDiscoverResult | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [importNote, setImportNote] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -43,6 +54,11 @@ export function McpSettingsSection() {
     return server.name.toLowerCase().includes(needle) || server.command.toLowerCase().includes(needle) || server.url.toLowerCase().includes(needle);
   });
 
+  const importable = useMemo(
+    () => (discover?.servers ?? []).filter((server) => selectedKeys.includes(server.key) && !server.alreadyInstalled),
+    [discover, selectedKeys],
+  );
+
   async function save(next: McpConfigFile) {
     setBusy(true);
     setError("");
@@ -52,11 +68,77 @@ export function McpSettingsSection() {
       setDraft(emptyMcp());
       setArgsText("");
       setEditingId(null);
+      setDiscover((current) => current ? {
+        ...current,
+        servers: current.servers.map((server) => ({
+          ...server,
+          alreadyInstalled: saved.servers.some((item) => item.name === server.name),
+        })),
+      } : current);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "无法保存 MCP 配置。");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function scanExternal() {
+    setScanning(true);
+    setError("");
+    setImportNote("");
+    try {
+      const result = await get<McpDiscoverResult>("/mcp/discover");
+      setDiscover(result);
+      setSelectedKeys(result.servers.filter((server) => !server.alreadyInstalled).map((server) => server.key));
+      if (result.servers.length === 0) {
+        setImportNote("未在本机其他 AI 工具中发现可导入的 MCP。");
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "扫描 MCP 失败。");
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function syncSelected() {
+    if (!importable.length) {
+      setImportNote("没有可同步的新 MCP。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setImportNote("");
+    try {
+      const result = await (await post("/mcp/import", { keys: importable.map((server) => server.key) })).json() as {
+        config: McpConfigFile;
+        imported: number;
+        skipped: number;
+      };
+      const saved = normalizeMcpConfig(result.config);
+      setConfig(saved);
+      setDiscover((current) => current ? {
+        ...current,
+        servers: current.servers.map((server) => ({
+          ...server,
+          alreadyInstalled: saved.servers.some((item) => item.name === server.name),
+        })),
+      } : current);
+      setSelectedKeys([]);
+      setImportNote(result.imported > 0
+        ? `已同步 ${result.imported} 个 MCP${result.skipped ? `，跳过 ${result.skipped} 个已存在项` : ""}。`
+        : "没有新增 MCP（所选名称已存在）。");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "同步 MCP 失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleDiscovered(server: DiscoveredMcpServer) {
+    if (server.alreadyInstalled) return;
+    setSelectedKeys((current) => current.includes(server.key)
+      ? current.filter((key) => key !== server.key)
+      : [...current, server.key]);
   }
 
   function startEdit(server: McpServerEntry) {
@@ -103,11 +185,61 @@ export function McpSettingsSection() {
           <Puzzle size={14} />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索 MCP…" aria-label="搜索 MCP" />
         </label>
+        <button type="button" className="secondary-button extensions-scan-button" disabled={busy || scanning} onClick={() => void scanExternal()}>
+          {scanning ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+          {scanning ? "扫描中…" : "扫描其他工具"}
+        </button>
       </div>
+
+      {discover && (
+        <div className="mcp-discover">
+          <div className="mcp-discover-heading">
+            <div>
+              <strong>扫描结果</strong>
+              <span>
+                发现 {discover.servers.length} 个，可同步 {discover.servers.filter((server) => !server.alreadyInstalled).length} 个
+              </span>
+            </div>
+            <button type="button" className="primary-button" disabled={busy || importable.length === 0} onClick={() => void syncSelected()}>
+              <Download size={14} />
+              一键同步{importable.length ? `（${importable.length}）` : ""}
+            </button>
+          </div>
+          <div className="mcp-discover-sources">
+            {discover.sources.filter((source) => source.found).map((source) => (
+              <span key={source.id} className="mcp-discover-source" title={source.path}>
+                {source.label} · {source.error ? "读取失败" : `${source.serverCount} 个`}
+              </span>
+            ))}
+          </div>
+          {discover.servers.length === 0 ? (
+            <div className="archived-empty"><Puzzle size={16} /><span>没有发现可导入的 MCP</span></div>
+          ) : (
+            <div className="mcp-discover-list">
+              {discover.servers.map((server) => {
+                const checked = selectedKeys.includes(server.key);
+                return (
+                  <label key={server.key} className={`mcp-discover-row${server.alreadyInstalled ? " is-installed" : ""}`}>
+                    <input type="checkbox" checked={checked || server.alreadyInstalled} disabled={busy || server.alreadyInstalled}
+                      onChange={() => toggleDiscovered(server)} />
+                    <div className="extensions-row-copy">
+                      <strong>{server.name}<span className="mcp-discover-badge">{server.sourceLabel}</span></strong>
+                      <span>{mcpSummary(server)}</span>
+                    </div>
+                    <em>{server.alreadyInstalled ? "已安装" : server.transport}</em>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="extensions-heading">
         <span>已配置 {filtered.length}</span>
       </div>
       {error && <p className="archived-error" role="alert">{error}</p>}
+      {importNote && <p className="provider-saved" role="status">{importNote}</p>}
       <div className="extensions-list">
         {filtered.length === 0 ? (
           <div className="archived-empty"><Puzzle size={18} /><span>还没有 MCP 服务器</span></div>
@@ -115,11 +247,7 @@ export function McpSettingsSection() {
           <div className="extensions-row" key={server.id}>
             <div className="extensions-row-copy">
               <strong>{server.name}</strong>
-              <span>
-                {server.transport === "stdio"
-                  ? `${server.command}${server.args.length ? ` ${server.args.join(" ")}` : ""}`
-                  : server.url}
-              </span>
+              <span>{mcpSummary(server)}</span>
             </div>
             <div className="extensions-row-actions">
               <label className="extensions-toggle">
@@ -201,6 +329,10 @@ export function SkillsSettingsSection() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [discover, setDiscover] = useState<SkillDiscoverResult | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [importNote, setImportNote] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -218,6 +350,11 @@ export function SkillsSettingsSection() {
       || skill.path.toLowerCase().includes(needle);
   });
 
+  const importable = useMemo(
+    () => (discover?.skills ?? []).filter((skill) => selectedKeys.includes(skill.key) && !skill.alreadyInstalled),
+    [discover, selectedKeys],
+  );
+
   async function save(next: SkillsConfigFile) {
     setBusy(true);
     setError("");
@@ -226,11 +363,79 @@ export function SkillsSettingsSection() {
       setConfig(saved);
       setDraft(emptySkill());
       setEditingId(null);
+      setDiscover((current) => current ? {
+        ...current,
+        skills: current.skills.map((skill) => ({
+          ...skill,
+          alreadyInstalled: saved.skills.some((item) => item.name === skill.name),
+        })),
+      } : current);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "无法保存 Skills 配置。");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function scanExternal() {
+    setScanning(true);
+    setError("");
+    setImportNote("");
+    try {
+      const result = await get<SkillDiscoverResult>("/skills/discover");
+      setDiscover(result);
+      setSelectedKeys(result.skills.filter((skill) => !skill.alreadyInstalled).map((skill) => skill.key));
+      if (result.skills.length === 0) {
+        setImportNote("未在本机其他 AI 工具中发现可导入的技能。");
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "扫描技能失败。");
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function syncSelected() {
+    if (!importable.length) {
+      setImportNote("没有可同步的新技能。");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setImportNote("");
+    try {
+      const result = await (await post("/skills/import", { keys: importable.map((skill) => skill.key) })).json() as {
+        config: SkillsConfigFile;
+        imported: number;
+        skipped: number;
+        linked: number;
+      };
+      const saved = normalizeSkillsConfig(result.config);
+      setConfig(saved);
+      setDiscover((current) => current ? {
+        ...current,
+        skills: current.skills.map((skill) => ({
+          ...skill,
+          alreadyInstalled: saved.skills.some((item) => item.name === skill.name),
+        })),
+      } : current);
+      setSelectedKeys([]);
+      const parts = [`已同步 ${result.imported} 个技能`];
+      if (result.linked) parts.push(`并链接 ${result.linked} 个到 ~/.claude/skills`);
+      if (result.skipped) parts.push(`跳过 ${result.skipped} 个已存在项`);
+      setImportNote(`${parts.join("，")}。`);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "同步技能失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleDiscovered(skill: DiscoveredSkill) {
+    if (skill.alreadyInstalled) return;
+    setSelectedKeys((current) => current.includes(skill.key)
+      ? current.filter((key) => key !== skill.key)
+      : [...current, skill.key]);
   }
 
   function startEdit(skill: SkillEntry) {
@@ -288,11 +493,61 @@ export function SkillsSettingsSection() {
           <Blocks size={14} />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索技能…" aria-label="搜索技能" />
         </label>
+        <button type="button" className="secondary-button extensions-scan-button" disabled={busy || scanning} onClick={() => void scanExternal()}>
+          {scanning ? <LoaderCircle size={14} className="spin" /> : <RefreshCw size={14} />}
+          {scanning ? "扫描中…" : "扫描其他工具"}
+        </button>
       </div>
+
+      {discover && (
+        <div className="mcp-discover">
+          <div className="mcp-discover-heading">
+            <div>
+              <strong>扫描结果</strong>
+              <span>
+                发现 {discover.skills.length} 个，可同步 {discover.skills.filter((skill) => !skill.alreadyInstalled).length} 个
+              </span>
+            </div>
+            <button type="button" className="primary-button" disabled={busy || importable.length === 0} onClick={() => void syncSelected()}>
+              <Download size={14} />
+              一键同步{importable.length ? `（${importable.length}）` : ""}
+            </button>
+          </div>
+          <div className="mcp-discover-sources">
+            {discover.sources.filter((source) => source.found).map((source) => (
+              <span key={source.id} className="mcp-discover-source" title={source.path}>
+                {source.label} · {source.error ? "读取失败" : `${source.skillCount} 个`}
+              </span>
+            ))}
+          </div>
+          {discover.skills.length === 0 ? (
+            <div className="archived-empty"><Blocks size={16} /><span>没有发现可导入的技能</span></div>
+          ) : (
+            <div className="mcp-discover-list">
+              {discover.skills.map((skill) => {
+                const checked = selectedKeys.includes(skill.key);
+                return (
+                  <label key={skill.key} className={`mcp-discover-row${skill.alreadyInstalled ? " is-installed" : ""}`}>
+                    <input type="checkbox" checked={checked || skill.alreadyInstalled} disabled={busy || skill.alreadyInstalled}
+                      onChange={() => toggleDiscovered(skill)} />
+                    <div className="extensions-row-copy">
+                      <strong>{skill.name}<span className="mcp-discover-badge">{skill.sourceLabel}</span></strong>
+                      <span>{skill.description || skill.path}</span>
+                    </div>
+                    <em>{skill.alreadyInstalled ? "已安装" : "SKILL.md"}</em>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="extensions-heading">
         <span>已配置 {filtered.length}</span>
       </div>
       {error && <p className="archived-error" role="alert">{error}</p>}
+      {importNote && <p className="provider-saved" role="status">{importNote}</p>}
       <div className="extensions-list">
         {filtered.length === 0 ? (
           <div className="archived-empty"><Blocks size={18} /><span>还没有 Skills</span></div>
@@ -357,7 +612,7 @@ export function SkillsSettingsSection() {
       </form>
       <p className="extensions-note">
         <Wrench size={14} />
-        Skills 名称需能被 Claude Agent 发现；自定义目录请放到项目或用户技能目录，或保留路径备忘。
+        一键同步会写入技能列表；若技能不在 Claude 用户目录，会尝试链接到 ~/.claude/skills，便于 Agent 发现。
       </p>
     </section>
   );
