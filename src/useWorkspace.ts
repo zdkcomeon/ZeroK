@@ -221,6 +221,7 @@ export function useWorkspace() {
   return {
     workspace, workspaces, providers, summaries: workspaceId ? summaries[workspaceId] ?? [] : [],
     selectedId, active, connectionError, threadError, thread,
+    historyLoading: Boolean(workspaceId && !Object.hasOwn(summaries, workspaceId) && historyError?.workspaceId !== workspaceId),
     historyError: historyError && historyError.workspaceId === workspaceId ? historyError.message : undefined,
     notice: notice && notice.workspaceId === workspaceId ? notice.message : undefined,
     select, send, stop,

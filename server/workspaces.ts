@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join, parse } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import type { Workspace } from "../shared/protocol";
+import type { DirectoryListing, Workspace } from "../shared/protocol";
 
 type RegisteredWorkspace = Pick<Workspace, "id" | "path">;
 
@@ -26,6 +26,37 @@ export async function workspacePath(input: unknown) {
   if (typeof input !== "string" || input.includes("\0")) return undefined;
   const path = input.startsWith("~/") ? `${homedir()}/${input.slice(2)}` : input;
   return isAbsolute(path) ? workspaceDirectory(path) : undefined;
+}
+
+export async function browseDirectories(input: unknown): Promise<DirectoryListing | undefined> {
+  const path = await workspacePath(input === undefined ? homedir() : input);
+  if (!path) return undefined;
+
+  let entries;
+  try {
+    entries = await readdir(path, { withFileTypes: true });
+  } catch (error) {
+    if (inaccessiblePathCodes.has((error as NodeJS.ErrnoException).code ?? "")) return undefined;
+    throw error;
+  }
+
+  const directories = (await Promise.all(entries.map(async (entry) => {
+    const entryPath = join(path, entry.name);
+    if (entry.isDirectory()) return { name: entry.name, path: entryPath };
+    if (!entry.isSymbolicLink()) return undefined;
+    return await workspaceDirectory(entryPath) ? { name: entry.name, path: entryPath } : undefined;
+  }))).filter((entry) => entry !== undefined);
+  directories.sort((a, b) => Number(a.name.startsWith(".")) - Number(b.name.startsWith("."))
+    || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+
+  let roots = [parse(path).root];
+  if (process.platform === "win32") {
+    const candidates = Array.from({ length: 26 }, (_, i) => `${String.fromCharCode(65 + i)}:\\`);
+    roots = (await Promise.all(candidates.map(async (root) => await workspaceDirectory(root) ? root : undefined)))
+      .filter((root) => root !== undefined);
+  }
+  const parent = dirname(path);
+  return { path, parent: parent === path ? null : parent, roots, directories };
 }
 
 export function openWorkspaceStore(database: DatabaseSync, defaultPath: string) {

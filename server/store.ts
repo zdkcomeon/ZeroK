@@ -36,7 +36,7 @@ export async function openThreadStore(database: DatabaseSync, appRoot: string, w
   const insertLegacy = database.prepare(`${insertSql} ON CONFLICT(workspace, id) DO NOTHING`);
   const upsert = database.prepare(`${insertSql} ON CONFLICT(workspace, id) DO UPDATE SET
     title = excluded.title, status = excluded.status, updated_at = excluded.updated_at,
-    sdk_session_id = excluded.sdk_session_id, turns = excluded.turns`);
+    sdk_session_id = excluded.sdk_session_id, turns = excluded.turns WHERE threads.agent = excluded.agent`);
 
   function values(thread: StoredThread) {
     return [workspace, thread.id, thread.title, thread.status, thread.updatedAt, thread.agent ?? "claude", thread.sdkSessionId ?? null, JSON.stringify(thread.turns)] as const;
@@ -85,6 +85,8 @@ export async function openThreadStore(database: DatabaseSync, appRoot: string, w
       return row && toThread(row);
     },
     list: () => list.all(workspaceId, workspace) as unknown as ThreadSummary[],
-    save: (thread: StoredThread) => { upsert.run(...values(thread)); },
+    save(thread: StoredThread) {
+      if (Number(upsert.run(...values(thread)).changes) !== 1) throw new Error("Task is stored with a different agent framework.");
+    },
   };
 }

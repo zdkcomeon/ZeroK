@@ -14,7 +14,7 @@ import { createInteractions, readDecision } from "./interactions";
 import { openProviderStore, providerRoutes, providerRuntime } from "./providers";
 import { createSessionStore } from "./session-store";
 import { openThreadStore, publicThread, uuidPattern, type StoredThread } from "./store";
-import { describeWorkspace, openWorkspaceStore, workspaceDirectory, workspacePath } from "./workspaces";
+import { browseDirectories, describeWorkspace, openWorkspaceStore, workspaceDirectory, workspacePath } from "./workspaces";
 
 const appRoot = fileURLToPath(new URL("../", import.meta.url));
 dotenv.config({ path: join(appRoot, ".env"), quiet: true });
@@ -86,6 +86,24 @@ api.use((req, res, next) => {
 });
 api.use(express.json({ limit: "256kb" }));
 api.use("/providers", providerRoutes(providerStore));
+
+api.get("/directories", async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const listing = await browseDirectories(req.query.path);
+    if (!listing) {
+      console.warn(`Directory browsing could not open the directory requestId=${requestId} elapsedMs=${Date.now() - startedAt}`);
+      res.status(400).json({ error: "无法访问该文件夹，请选择其他目录。" });
+      return;
+    }
+    console.info(`Directory browsing loaded the directory requestId=${requestId} count=${listing.directories.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json(listing);
+  } catch (error) {
+    console.error(`Directory browsing failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
 
 api.get("/workspaces", async (_req, res) => {
   res.json(await Promise.all(workspaces.list().map(describeWorkspace)));
@@ -260,7 +278,9 @@ api.post("/threads/:threadId/turns", async (req, res) => {
     turn.status = "error";
     turn.error = agent === "codex" ? "Codex 未能启动。请检查本机 Codex 安装和配置。"
       : safeError(error instanceof Error ? error.message : String(error), runtime?.secret);
-    console.error(`Task agent run failed ${taskLog} agent=${agent} elapsedMs=${Date.now() - now}`, new Error(turn.error));
+    if (!controller.signal.aborted) {
+      console.error(`Task agent run failed ${taskLog} agent=${agent} elapsedMs=${Date.now() - now}`, new Error("Agent execution failed."));
+    }
   } finally {
     clearInterval(heartbeat);
     if (controller.signal.aborted && turn.status !== "complete") {

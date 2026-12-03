@@ -78,11 +78,11 @@ function App() {
     requestAnimationFrame(() => field.current?.focus());
   }
 
-  function switchWorkspace(id: string) {
+  function switchWorkspace(id: string, closeSidebar = true) {
     state.selectWorkspace(id);
     setSearchOpen(false);
     setPanel(null);
-    closeMobileSidebar();
+    if (closeSidebar) closeMobileSidebar();
   }
 
   function openSearch() {
@@ -156,10 +156,11 @@ function App() {
   return (
     <div className="shell">
       {sidebarOpen && <button type="button" className="sidebar-scrim" aria-label="关闭任务栏" onClick={() => setSidebarOpen(false)} />}
-      <Sidebar workspace={workspace} workspaces={workspaces} error={connectionError} historyError={state.historyError} open={sidebarOpen} searchOpen={searchOpen}
+      <Sidebar workspace={workspace} workspaces={workspaces} error={connectionError} historyError={state.historyError}
+        historyLoading={state.historyLoading} open={sidebarOpen} searchOpen={searchOpen}
         toggleSearch={() => searchOpen ? setSearchOpen(false) : openSearch()} tasks={summaries} selectedId={selectedId}
         onNew={newTask} onClose={() => setSidebarOpen(false)} onWorkspace={() => setPanel("workspace")} onProviders={() => setPanel("providers")}
-        onSwitchWorkspace={switchWorkspace}
+        onSwitchWorkspace={(id) => switchWorkspace(id, false)}
         onSelect={(id) => { state.select(id); setSearchOpen(false); closeMobileSidebar(); }} />
       <main className="main-panel">
         <header className="topbar">
@@ -241,7 +242,7 @@ function App() {
         </footer>
       </main>
       <WorkspaceDialog open={panel === "workspace"} close={() => setPanel((current) => current === "workspace" ? null : current)}
-        workspace={workspace} workspaces={workspaces} error={connectionError} refresh={state.refresh} selectWorkspace={switchWorkspace}
+        workspace={workspace} workspaces={workspaces} error={connectionError} refresh={state.refresh} selectWorkspace={(id) => switchWorkspace(id)}
         addWorkspace={async (path) => { await state.addWorkspace(path); setSearchOpen(false); closeMobileSidebar(); }} />
       {panel === "providers" && (
         <ProviderSettings profiles={providers} selectedId={provider?.id} close={() => setPanel(null)}

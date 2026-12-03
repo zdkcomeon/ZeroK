@@ -2,11 +2,6 @@ import { Codex, type ThreadItem } from "@openai/codex-sdk";
 import { updateParts, type PartUpdate, type ToolPart, type Turn } from "../shared/protocol";
 import type { StoredThread } from "./store";
 
-const codexEnvironment = [
-  "HOME", "USERPROFILE", "PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "LANG",
-  "CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL",
-];
-
 interface CodexRunOptions {
   workspace: string;
   thread: StoredThread;
@@ -46,30 +41,22 @@ export async function runCodexAgent({ workspace, thread, turn, signal, emit, sav
   const startedAt = Date.now();
   const context = `workspaceId=${thread.workspaceId} threadId=${thread.id} turnId=${turn.id}`;
   const previousId = thread.sdkSessionId;
-  const env: Record<string, string> = {};
-  for (const name of codexEnvironment) {
-    const value = process.env[name];
-    if (value !== undefined) env[name] = value;
-  }
-  const redact = (value: string) => [env.CODEX_API_KEY, env.OPENAI_API_KEY].reduce(
+  const secrets = [process.env.CODEX_API_KEY, process.env.OPENAI_API_KEY];
+  const redact = (value: string) => secrets.reduce<string>(
     (text, secret) => secret ? text.replaceAll(secret, "[API 密钥]") : text, value,
   );
-  const access = turn.mode === "write" ? "write" : "read";
   const codex = new Codex({
     codexPathOverride: process.env.ZEROK_CODEX_PATH?.trim() || undefined,
-    env,
     config: {
-      default_permissions: "zerok_task",
       shell_environment_policy: { inherit: "core", ignore_default_excludes: false },
-      features: { hooks: false, apps: false, plugins: false },
-      mcp_servers: {},
     },
-    configOverrides: [
-      'permissions.zerok_task.network.enabled=false',
-      `permissions.zerok_task.filesystem={":minimal"="read", glob_scan_max_depth=5, ":workspace_roots"={"."="${access}", ".git"="read", ".env"="deny", "**/.env"="deny", "**/.env.*"="deny", ".zerok"="deny"}}`,
-    ],
   });
-  const options = { workingDirectory: workspace, skipGitRepoCheck: true, approvalPolicy: "never", webSearchMode: "disabled" } as const;
+  const options = {
+    workingDirectory: workspace,
+    skipGitRepoCheck: true,
+    sandboxMode: turn.mode === "write" ? "workspace-write" : "read-only",
+    approvalPolicy: "never",
+  } as const;
   const sdkThread = previousId ? codex.resumeThread(previousId, options) : codex.startThread(options);
   console.info(`Codex SDK run started ${context} mode=${turn.mode} resume=${Boolean(previousId)} promptLength=${turn.prompt.length}`);
   let failure: string | undefined;

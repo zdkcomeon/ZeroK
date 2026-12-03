@@ -1,9 +1,11 @@
 import {
-  BookOpen, Cable, Check, ChevronRight, CircleAlert, Command, Copy, ExternalLink, Folder, FolderOpen, HardDrive,
-  MessageSquare, PanelLeft, Plus, Search, X,
+  ArrowUp, BookOpen, Cable, Check, ChevronRight, CircleAlert, Command, Copy, ExternalLink, Folder, FolderOpen, HardDrive,
+  MessageSquare, PanelLeft, Plus, Search, SunMoon, X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { ThreadSummary, Workspace } from "../shared/protocol";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { DirectoryListing, ThreadSummary, Workspace } from "../shared/protocol";
+import { get } from "./api";
+import { applyTheme, readTheme, themeStorageKey, type Theme } from "./theme";
 
 const quickstart = "https://code.claude.com/docs/zh-CN/agent-sdk/quickstart";
 
@@ -45,6 +47,7 @@ interface SidebarProps {
   workspaces: Workspace[];
   error: string;
   historyError?: string;
+  historyLoading?: boolean;
   open: boolean;
   searchOpen: boolean;
   toggleSearch: () => void;
@@ -67,9 +70,28 @@ function taskDate(timestamp: number) {
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { workspace, workspaces, error, historyError, open, searchOpen, toggleSearch, onNew, onClose, onWorkspace,
+  const { workspace, workspaces, error, historyError, historyLoading, open, searchOpen, toggleSearch, onNew, onClose, onWorkspace,
     onSwitchWorkspace, onProviders, tasks, selectedId, onSelect } = props;
   const [filter, setFilter] = useState("");
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(null);
+  useEffect(() => {
+    const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+    const update = () => applyTheme(theme);
+    update();
+    systemTheme.addEventListener("change", update);
+    return () => systemTheme.removeEventListener("change", update);
+  }, [theme]);
+  useEffect(() => {
+    const update = (event: StorageEvent) => {
+      if (event.key === themeStorageKey || event.key === null) setTheme(readTheme());
+    };
+    window.addEventListener("storage", update);
+    return () => window.removeEventListener("storage", update);
+  }, []);
+  useEffect(() => {
+    if (selectedId && workspace?.id) setExpandedWorkspaceId(workspace.id);
+  }, [selectedId, workspace?.id]);
   const query = searchOpen ? filter.trim().toLowerCase() : "";
   const matches = query ? tasks.filter((task) => task.title.toLowerCase().includes(query)) : tasks;
   return (
@@ -99,12 +121,38 @@ export function Sidebar(props: SidebarProps) {
         </button>
         {workspaces.length > 0 && (
           <div className="sidebar-projects" role="group" aria-label="切换项目">
-            {workspaces.map((project) => (
-              <button type="button" key={project.id} className="nav-item project-nav-item" title={project.path}
-                aria-current={workspace?.id === project.id ? "true" : undefined} onClick={() => onSwitchWorkspace(project.id)}>
-                <Folder size={14} /><span>{project.name}</span>
-              </button>
-            ))}
+            {workspaces.map((project) => {
+              const expanded = workspace?.id === project.id && expandedWorkspaceId === project.id;
+              const listId = `workspace-tasks-${project.id}`;
+              return (
+                <div key={project.id} className="project-group">
+                  <button type="button" className="nav-item project-nav-item" title={project.path}
+                    aria-current={workspace?.id === project.id ? "true" : undefined} aria-expanded={expanded}
+                    aria-controls={listId} onClick={() => {
+                      if (workspace?.id !== project.id) {
+                        setExpandedWorkspaceId(project.id);
+                        onSwitchWorkspace(project.id);
+                      } else {
+                        setExpandedWorkspaceId(expanded ? null : project.id);
+                      }
+                    }}>
+                    <Folder size={14} /><span>{project.name}</span>
+                    <ChevronRight className={`project-chevron${expanded ? " is-expanded" : ""}`} size={13} />
+                  </button>
+                  <div id={listId} className="project-tasks" role="group" aria-label={`${project.name} 的任务`} hidden={!expanded}>
+                    {expanded && (historyError ? <div className="project-tasks-status" role="alert">{historyError}</div>
+                      : historyLoading ? <div className="project-tasks-status" role="status">正在加载任务…</div>
+                      : tasks.length ? tasks.map((task) => (
+                        <button type="button" key={task.id} className={`task-item project-task${task.id === selectedId ? " is-selected" : ""}`}
+                          aria-current={task.id === selectedId ? "page" : undefined} title={task.title} onClick={() => onSelect(task.id)}>
+                          {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={14} />}
+                          <span className="task-title">{task.title}</span>
+                        </button>
+                      )) : <div className="project-tasks-status">还没有任务</div>)}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
         <button type="button" className="nav-item" onClick={onProviders}>
@@ -132,6 +180,19 @@ export function Sidebar(props: SidebarProps) {
           </div>
         )}
       </div>
+      <label className="theme-selector">
+        <SunMoon size={16} /><span>主题</span>
+        <select aria-label="主题" value={theme} onChange={(event) => {
+          const value = event.target.value as Theme;
+          setTheme(value);
+          applyTheme(value);
+          try { localStorage.setItem(themeStorageKey, value); } catch { /* Keep the choice for this session. */ }
+        }}>
+          <option value="system">跟随系统</option>
+          <option value="light">白天</option>
+          <option value="dark">黑夜</option>
+        </select>
+      </label>
       <button type="button" className="local-card" onClick={onWorkspace} aria-label="查看本机工作区">
         <span className="local-icon"><HardDrive size={17} /></span>
         <span className="local-copy"><strong>本机工作区</strong>
@@ -178,18 +239,51 @@ export function SidePanel({ open, close, titleId, className = "", children }: {
 }
 
 export function WorkspaceDialog({ open, close, workspace, workspaces, error, refresh, addWorkspace, selectWorkspace }: DialogProps) {
-  const [path, setPath] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const [requestedPath, setRequestedPath] = useState<string | null>(null);
+  const [listing, setListing] = useState<DirectoryListing | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [addError, setAddError] = useState("");
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!path.trim() || busy) return;
+  useEffect(() => {
+    if (!open) {
+      setChoosing(false);
+      setRequestedPath(null);
+      setListing(null);
+      setAddError("");
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !choosing) return;
+    const controller = new AbortController();
+    const path = requestedPath === null ? "/directories" : `/directories?${new URLSearchParams({ path: requestedPath })}`;
+    setLoading(true);
+    setAddError("");
+    get<DirectoryListing>(path, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setListing(result);
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setAddError(failure instanceof Error ? failure.message : "无法读取目录，请重试。");
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [open, choosing, requestedPath, retry]);
+
+  function navigate(path: string | null) {
+    setLoading(true);
+    if (requestedPath === path) setRetry((value) => value + 1);
+    else setRequestedPath(path);
+  }
+
+  async function submit() {
+    if (!listing || loading || addError || busy) return;
     setBusy(true);
     setAddError("");
     try {
-      await addWorkspace(path.trim());
-      setPath("");
+      await addWorkspace(listing.path);
       close();
     } catch (failure) {
       setAddError(failure instanceof Error ? failure.message : "无法添加工作区，请重试。");
@@ -224,15 +318,49 @@ export function WorkspaceDialog({ open, close, workspace, workspaces, error, ref
             </div>
           ) : <p role={error ? "alert" : "status"}>{error || "正在读取工作区…"}</p>}
         </section>
-        <form className="workspace-form" onSubmit={(event) => void submit(event)}>
-          <label htmlFor="workspace-path">项目目录的绝对路径</label>
-          <input id="workspace-path" required autoComplete="off" spellCheck={false} placeholder="/path/to/project"
-            value={path} disabled={busy} onChange={(event) => { setPath(event.target.value); setAddError(""); }} />
-          {addError && <div className="notice" role="alert"><CircleAlert size={16} /><span>{addError}</span></div>}
-          <button type="submit" className="secondary-button primary-button" disabled={busy || !workspaces.length || Boolean(error) || !path.trim()}>
-            <Plus size={15} />{busy ? "正在添加…" : "添加工作区"}
-          </button>
-        </form>
+        <section className="workspace-form" aria-label="添加工作区">
+          {!choosing ? (
+            <button type="button" className="secondary-button primary-button" disabled={Boolean(error)}
+              onClick={() => { setRequestedPath(null); setListing(null); setAddError(""); setChoosing(true); }}>
+              <Plus size={15} />选择文件夹
+            </button>
+          ) : (
+            <>
+              <h3>选择项目文件夹</h3>
+              <div className="directory-toolbar">
+                <button type="button" className="icon-button" aria-label="上一级目录" title="上一级目录"
+                  disabled={busy || loading || !listing?.parent} onClick={() => { if (listing?.parent) navigate(listing.parent); }}>
+                  <ArrowUp size={16} />
+                </button>
+                <code title={listing?.path}>{listing?.path ?? "正在读取目录…"}</code>
+              </div>
+              {listing && listing.roots.length > 0 && (
+                <div className="directory-roots" aria-label="磁盘">
+                  {listing.roots.map((root) => (
+                    <button key={root} type="button" className="secondary-button" disabled={busy || loading}
+                      onClick={() => navigate(root)}>{root}</button>
+                  ))}
+                </div>
+              )}
+              <div className="directory-list" role="group" aria-label="文件夹列表" aria-busy={loading}>
+                {loading ? <p role="status">正在读取文件夹…</p>
+                  : !addError && listing?.directories.length ? listing.directories.map((directory) => (
+                    <button type="button" key={directory.path} className="directory-row" disabled={busy}
+                      title={directory.name} onClick={() => navigate(directory.path)}>
+                      <Folder size={16} /><span>{directory.name}</span><ChevronRight size={14} />
+                    </button>
+                  )) : !addError && <p>没有子文件夹</p>}
+              </div>
+              {addError && <div className="notice" role="alert"><CircleAlert size={16} /><span>{addError}</span>
+                <button type="button" className="text-button" onClick={() => setRetry((value) => value + 1)}>重试</button></div>}
+              <div className="directory-actions">
+                <button type="button" className="secondary-button" disabled={busy} onClick={() => setChoosing(false)}>取消</button>
+                <button type="button" className="secondary-button primary-button" disabled={busy || loading || !listing || Boolean(addError)}
+                  onClick={() => void submit()}>{busy ? "正在添加…" : "选择当前文件夹"}</button>
+              </div>
+            </>
+          )}
+        </section>
         <div className="dialog-bottom">
           <a href={quickstart} target="_blank" rel="noreferrer"><BookOpen size={15} /> SDK 快速开始 <ExternalLink size={12} /></a>
           <button className="secondary-button" type="button" onClick={refresh}>刷新状态</button>

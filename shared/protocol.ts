@@ -39,6 +39,26 @@ export interface RegisterWorkspaceRequest {
   path: string;
 }
 
+/** 本机目录选择器返回的目录列表。 */
+export interface DirectoryListing {
+  /** `path` 为当前浏览目录的绝对路径。 */
+  path: string;
+  /** `parent` 为上级目录的绝对路径，根目录时为 null。 */
+  parent: string | null;
+  /** `roots` 为可选择的文件系统根目录；Windows 包含可访问的盘符。 */
+  roots: string[];
+  /** `directories` 为当前目录下的文件夹，包含可解析为文件夹的符号链接。 */
+  directories: DirectoryEntry[];
+}
+
+/** 目录选择器显示的文件夹。 */
+export interface DirectoryEntry {
+  /** `name` 为文件夹名称。 */
+  name: string;
+  /** `path` 为文件夹的绝对路径。 */
+  path: string;
+}
+
 /** 工作区任务列表和任务详情共用的 JSON 摘要。 */
 export interface ThreadSummary {
   /** `id` 是任务 UUID。 */
