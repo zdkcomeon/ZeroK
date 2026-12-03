@@ -2,7 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSessionInfo, importSessionToStore, query } from "@anthropic-ai/claude-agent-sdk";
-import type { CanUseTool, Query, SDKUserMessage, SessionStore } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, McpServerConfig, Query, SDKUserMessage, SessionStore } from "@anthropic-ai/claude-agent-sdk";
+import type { McpServerEntry, SkillsConfigFile } from "../shared/extensions";
 import { updateParts, type PartUpdate, type ToolPart, type Turn } from "../shared/protocol";
 import type { ProviderRuntime } from "./providers";
 import type { StoredThread } from "./store";
@@ -38,10 +39,32 @@ interface RunOptions {
   canUseTool: CanUseTool;
   emit: (event: PartUpdate) => void;
   saveSession: () => void;
+  mcpServers?: McpServerEntry[];
+  skills?: SkillsConfigFile;
+}
+
+function toSdkMcpServers(servers: McpServerEntry[]): Record<string, McpServerConfig> {
+  const mcpServers: Record<string, McpServerConfig> = {};
+  for (const server of servers.filter((item) => item.enabled)) {
+    if (server.transport === "stdio") {
+      mcpServers[server.name] = { type: "stdio", command: server.command, args: server.args };
+    } else if (server.transport === "sse") {
+      mcpServers[server.name] = { type: "sse", url: server.url };
+    } else {
+      mcpServers[server.name] = { type: "http", url: server.url };
+    }
+  }
+  return mcpServers;
 }
 
 export async function runAgent(options: RunOptions) {
-  const { workspace, thread, turn, runtime, sessionStore, abortController, canUseTool, emit, saveSession } = options;
+  const { workspace, thread, turn, runtime, sessionStore, abortController, canUseTool, emit, saveSession,
+    mcpServers = [], skills = { mode: "none", skills: [] } } = options;
+  const sdkMcpServers = toSdkMcpServers(mcpServers);
+  const hasMcp = Object.keys(sdkMcpServers).length > 0;
+  const skillOption = skills.mode === "all" ? "all" as const
+    : skills.mode === "none" ? undefined
+      : skills.skills.filter((skill) => skill.enabled).map((skill) => skill.name);
   const previousId = thread.sdkSessionId;
   let resume: string | undefined;
   if (previousId) {
@@ -105,13 +128,15 @@ export async function runAgent(options: RunOptions) {
         sessionStore,
         includePartialMessages: true,
         maxTurns: 30,
-        settingSources: [],
+        settingSources: skills.mode === "none" ? [] : ["user", "project"],
         strictMcpConfig: true,
+        ...(hasMcp ? { mcpServers: sdkMcpServers } : {}),
+        ...(skillOption ? { skills: skillOption } : {}),
         systemPrompt: { type: "preset", preset: "claude_code" },
         permissionMode: "default",
         tools: turn.mode === "read" ? readTools : [...readTools, ...editTools],
         disallowedTools: [
-          "mcp__*",
+          ...(hasMcp ? [] : ["mcp__*"]),
           ...privatePaths.flatMap((path) => [`Read(${path})`, `Edit(${path})`]),
         ],
         settings: {

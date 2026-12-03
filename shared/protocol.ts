@@ -29,8 +29,6 @@ export interface Workspace {
   path: string;
   /** `branch` 是当前 Git 分支。分离 HEAD 时返回 `detached HEAD`，无法读取时返回 null。 */
   branch: string | null;
-  /** `hasApiKey` 表示服务是否配置了默认 Anthropic API 密钥。 */
-  hasApiKey: boolean;
 }
 
 /** 登记一个本机项目目录的 JSON 请求。 */
@@ -41,7 +39,7 @@ export interface RegisterWorkspaceRequest {
 
 /** 批量移除已登记工作区的 JSON 请求。 */
 export interface RemoveWorkspacesRequest {
-  /** `ids` 为要移除的工作区 UUID 数组，至少一个。移除后会删除对应任务记录；若全部移除，会重新登记默认工作区。 */
+  /** `ids` 为要移除的工作区 UUID 数组，至少一个。移除后会删除对应任务记录；若全部移除，会重新登记默认工作区作为兜底。已删除的非空列表里的工作区不会在下次启动时被自动加回。 */
   ids: string[];
 }
 

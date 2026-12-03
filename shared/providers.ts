@@ -1,5 +1,3 @@
-export const defaultProviderId = "anthropic";
-
 export const claudeModels: Readonly<Record<string, string>> = {
   default: "Claude 默认",
   sonnet: "Claude Sonnet",
@@ -25,7 +23,6 @@ export interface ProviderConfig {
 export interface ProviderProfile extends ProviderConfig {
   id: string;
   hasKey: boolean;
-  source: "env" | "saved";
 }
 
 export interface ProviderInput extends ProviderConfig {
@@ -45,6 +42,6 @@ export function providerIsReady(provider: ProviderProfile): boolean {
   return provider.auth === "none" || provider.hasKey;
 }
 
-export function modelLabel(providerId: string, model: string): string {
-  return providerId === defaultProviderId && Object.hasOwn(claudeModels, model) ? claudeModels[model] : model;
+export function modelLabel(_providerId: string, model: string): string {
+  return Object.hasOwn(claudeModels, model) ? claudeModels[model] : model;
 }

@@ -1,14 +1,22 @@
 import {
-  Archive, Cable, LoaderCircle, MoreHorizontal, Palette, Search, Settings2, SlidersHorizontal, X,
+  Archive, Blocks, Cable, Camera, LoaderCircle, MoreHorizontal, Palette, Puzzle, Search,
+  SlidersHorizontal, UserRound, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { agents, type Agent, type ThreadSummary, type Workspace } from "../shared/protocol";
+import type { ProviderInput, ProviderProfile } from "../shared/providers";
+import { McpSettingsSection, SkillsSettingsSection } from "./ExtensionsSettings";
+import { ProvidersSettingsSection } from "./ProviderSettings";
+import {
+  compressAvatarFile, maxNicknameLength, profileDisplayName, profileInitial, readProfileCache, subscribeProfile,
+  updateProfile, type UserProfile,
+} from "./profile";
 import {
   applyPreferences, fontFamilyLabels, fontSizeLabels, preferencesStorageKey, readPreferences, themeLabels,
   updatePreferences, type AppPreferences, type FontFamily, type FontSize, type Theme,
 } from "./theme";
 
-export type SettingsSection = "general" | "appearance" | "archived" | "providers";
+export type SettingsSection = "profile" | "general" | "appearance" | "archived" | "providers" | "mcp" | "skills";
 
 interface NavItem {
   id: SettingsSection;
@@ -18,17 +26,24 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
+  { id: "profile", label: "我的信息", icon: UserRound, group: "账户" },
   { id: "general", label: "常规", icon: SlidersHorizontal, group: "应用" },
   { id: "appearance", label: "外观", icon: Palette, group: "应用" },
   { id: "archived", label: "已归档的聊天", icon: Archive, group: "数据与隐私" },
   { id: "providers", label: "模型提供商", icon: Cable, group: "集成" },
+  { id: "mcp", label: "MCP", icon: Puzzle, group: "集成" },
+  { id: "skills", label: "技能", icon: Blocks, group: "集成" },
 ];
 
 interface Props {
   open: boolean;
   close: () => void;
   initialSection?: SettingsSection;
-  onOpenProviders: () => void;
+  providers: ProviderProfile[];
+  selectedProviderId?: string;
+  chooseProvider?: (profile: ProviderProfile) => void;
+  saveProvider: (input: ProviderInput, id?: string) => Promise<ProviderProfile>;
+  removeProvider: (id: string) => Promise<void>;
   workspaces: Workspace[];
   listArchived: (workspaceId: string) => Promise<ThreadSummary[]>;
   unarchiveThreads: (workspaceId: string, ids: string[]) => Promise<void>;
@@ -63,9 +78,14 @@ function formatArchivedAt(value: number) {
 }
 
 export function SettingsPanel({
-  open, close, initialSection, onOpenProviders, workspaces, listArchived, unarchiveThreads, removeThreads,
+  open, close, initialSection, providers, selectedProviderId, chooseProvider, saveProvider, removeProvider,
+  workspaces, listArchived, unarchiveThreads, removeThreads,
 }: Props) {
   const [preferences, setPreferences] = useState<AppPreferences>(readPreferences);
+  const [profile, setProfile] = useState<UserProfile>(readProfileCache);
+  const [nicknameDraft, setNicknameDraft] = useState(() => readProfileCache().nickname);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState("");
   const [section, setSection] = useState<SettingsSection>(initialSection ?? "appearance");
   const [query, setQuery] = useState("");
   const [archiveQuery, setArchiveQuery] = useState("");
@@ -76,13 +96,18 @@ export function SettingsPanel({
   const [archiveError, setArchiveError] = useState("");
   const [busyIds, setBusyIds] = useState<string[]>([]);
   const [groupMenuId, setGroupMenuId] = useState<string | null>(null);
+  const avatarInput = useRef<HTMLInputElement>(null);
   const listArchivedRef = useRef(listArchived);
   listArchivedRef.current = listArchived;
   const workspaceKey = workspaces.map((workspace) => workspace.id).join(",");
 
   useEffect(() => {
     if (!open) return;
+    const cached = readProfileCache();
     setPreferences(readPreferences());
+    setProfile(cached);
+    setNicknameDraft(cached.nickname);
+    setProfileError("");
     setQuery("");
     setSection(initialSection ?? "appearance");
     setArchiveQuery("");
@@ -90,6 +115,11 @@ export function SettingsPanel({
     setProjectFilter("all");
     setGroupMenuId(null);
   }, [open, initialSection]);
+
+  useEffect(() => subscribeProfile((next) => {
+    setProfile(next);
+    setNicknameDraft(next.nickname);
+  }), []);
 
   useEffect(() => {
     if (!open) return;
@@ -189,6 +219,33 @@ export function SettingsPanel({
     setPreferences(updatePreferences(patch));
   }
 
+  async function saveProfile(patch: Partial<UserProfile>) {
+    setProfileBusy(true);
+    setProfileError("");
+    try {
+      const next = await updateProfile(patch);
+      setProfile(next);
+      setNicknameDraft(next.nickname);
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "无法保存我的信息。");
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function onAvatarSelected(file: File | undefined) {
+    if (!file) return;
+    setProfileBusy(true);
+    setProfileError("");
+    try {
+      const avatarDataUrl = await compressAvatarFile(file);
+      await saveProfile({ avatarDataUrl });
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : "无法更新头像。");
+      setProfileBusy(false);
+    }
+  }
+
   async function runTaskAction(workspaceId: string, ids: string[], action: "unarchive" | "remove") {
     if (!ids.length) return;
     setBusyIds((current) => [...new Set([...current, ...ids])]);
@@ -260,12 +317,98 @@ export function SettingsPanel({
         <header className="settings-main-header">
           <h2 id="settings-title">{active.label}</h2>
           <p>
+            {section === "profile" && "自定义昵称和头像，显示在侧栏「我的」里。"}
             {section === "appearance" && "调整主题与文字显示。"}
             {section === "general" && "通用应用偏好。"}
             {section === "archived" && "查找已归档的聊天，并恢复你想继续使用的聊天。"}
             {section === "providers" && "管理 Claude Agent 使用的模型提供商。"}
+            {section === "mcp" && "配置本地或远程 MCP 服务器，供 Claude Agent 调用。"}
+            {section === "skills" && "管理 Skills 启用方式与自定义技能列表。"}
           </p>
         </header>
+
+        {section === "profile" && (
+          <section className="settings-block">
+            <h3>详细信息</h3>
+            {profileError && <p className="archived-error" role="alert">{profileError}</p>}
+            <div className="settings-rows">
+              <div className="settings-row profile-avatar-row">
+                <div className="settings-row-copy">
+                  <strong>头像</strong>
+                  <span>支持上传本地图片，会自动压缩后保存在本机配置里。</span>
+                </div>
+                <div className="profile-avatar-controls">
+                  <div className="profile-avatar-preview" aria-hidden="true">
+                    {profile.avatarDataUrl
+                      ? <img src={profile.avatarDataUrl} alt="" />
+                      : <span>{profileInitial(profile)}</span>}
+                  </div>
+                  <input
+                    ref={avatarInput}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      void onAvatarSelected(file);
+                    }}
+                  />
+                  <button type="button" className="settings-link-button" disabled={profileBusy}
+                    onClick={() => avatarInput.current?.click()}>
+                    <Camera size={14} />
+                    上传头像
+                  </button>
+                  {profile.avatarDataUrl && (
+                    <button type="button" className="settings-link-button is-quiet" disabled={profileBusy}
+                      onClick={() => void saveProfile({ avatarDataUrl: "" })}>
+                      恢复默认
+                    </button>
+                  )}
+                </div>
+              </div>
+              <SettingsRow
+                label="昵称"
+                description="显示在侧栏「我的」入口，最多 24 个字。"
+                control={(
+                  <input
+                    className="profile-nickname-input"
+                    aria-label="昵称"
+                    maxLength={maxNicknameLength}
+                    value={nicknameDraft}
+                    disabled={profileBusy}
+                    placeholder="例如：shan"
+                    onChange={(event) => setNicknameDraft(event.target.value.slice(0, maxNicknameLength))}
+                    onBlur={() => {
+                      if (nicknameDraft.trim() === profile.nickname) return;
+                      void saveProfile({ nickname: nicknameDraft });
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        (event.currentTarget as HTMLInputElement).blur();
+                      }
+                    }}
+                  />
+                )}
+              />
+              <SettingsRow
+                label="预览"
+                description="侧栏里会这样显示你的信息。"
+                control={(
+                  <div className="profile-preview-chip">
+                    <span className="profile-avatar-preview is-small" aria-hidden="true">
+                      {profile.avatarDataUrl
+                        ? <img src={profile.avatarDataUrl} alt="" />
+                        : <span>{profileInitial({ ...profile, nickname: nicknameDraft })}</span>}
+                    </span>
+                    <strong>{profileDisplayName({ ...profile, nickname: nicknameDraft })}</strong>
+                  </div>
+                )}
+              />
+            </div>
+          </section>
+        )}
 
         {section === "appearance" && (
           <section className="settings-block">
@@ -437,22 +580,17 @@ export function SettingsPanel({
         )}
 
         {section === "providers" && (
-          <section className="settings-block">
-            <h3>集成</h3>
-            <div className="settings-rows">
-              <SettingsRow
-                label="模型提供商"
-                description="配置 Anthropic 兼容地址与 API 密钥。"
-                control={(
-                  <button type="button" className="settings-link-button" onClick={onOpenProviders}>
-                    <Settings2 size={14} />
-                    打开配置
-                  </button>
-                )}
-              />
-            </div>
-          </section>
+          <ProvidersSettingsSection
+            profiles={providers}
+            selectedId={selectedProviderId}
+            choose={chooseProvider}
+            save={saveProvider}
+            remove={removeProvider}
+          />
         )}
+
+        {section === "mcp" && <McpSettingsSection />}
+        {section === "skills" && <SkillsSettingsSection />}
       </main>
     </div>
   );

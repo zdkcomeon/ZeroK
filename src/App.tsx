@@ -4,10 +4,10 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { agentModes, type Agent, type Mode } from "../shared/protocol";
-import { defaultProviderId, providerIsReady, type ProviderProfile } from "../shared/providers";
+import { providerIsReady, type ProviderProfile } from "../shared/providers";
 import { Composer } from "./Composer";
-import { ProviderSettings } from "./ProviderSettings";
 import { SettingsPanel, type SettingsSection } from "./SettingsPanel";
+import { loadProfileFromServer } from "./profile";
 import { loadPreferencesFromServer } from "./theme";
 import { Transcript } from "./Transcript";
 import { Sidebar, WorkspaceDialog, WorkspaceDropdown } from "./WorkspaceChrome";
@@ -39,7 +39,7 @@ function App() {
   const { workspace, workspaces, providers, summaries, selectedId, active, connectionError, threadError, notice, thread } = state;
   const [sidebarOpen, setSidebarOpen] = useState(() => !matchMedia(mobileQuery).matches);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [panel, setPanel] = useState<"workspace" | "providers" | "settings" | null>(null);
+  const [panel, setPanel] = useState<"workspace" | "settings" | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [settings, setSettings] = useState<Record<string, ComposerPreference>>({});
@@ -51,7 +51,7 @@ function App() {
   const preference = settings[draftId];
   const agent = selectedId ? thread?.agent ?? summary?.agent ?? "claude" : preference?.agent ?? "claude";
   const usesClaude = agent === "claude";
-  const lastProviderId = usesClaude && lastTurn ? lastTurn.providerId ?? defaultProviderId : undefined;
+  const lastProviderId = usesClaude && lastTurn ? lastTurn.providerId : undefined;
   const preferredProviderId = preference?.providerId ?? lastProviderId;
   const provider = preferredProviderId
     ? providers.find(({ id }) => id === preferredProviderId)
@@ -67,12 +67,14 @@ function App() {
   const providerReady = provider ? providerIsReady(provider) : false;
   const connectionLabel = connectionError ? "服务未连接" : !workspace ? "连接本地服务"
     : !usesClaude ? "Codex · 本机配置"
-    : !provider ? "请选择提供商" : provider.source === "env" ? (providerReady ? "API 已配置" : "API 待配置")
-      : provider.name;
+    : !provider ? "请添加提供商" : providerReady ? provider.name : `${provider.name}（待配置）`;
 
   useEffect(() => {
     void loadPreferencesFromServer().catch(() => {
       // Keep local cache when the preferences endpoint is temporarily unavailable.
+    });
+    void loadProfileFromServer().catch(() => {
+      // Keep local profile cache when the profile endpoint is temporarily unavailable.
     });
   }, []);
 
@@ -102,8 +104,16 @@ function App() {
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || panel) return;
-      if ((event.metaKey || event.ctrlKey) && (event.code === "KeyK" || event.key.toLowerCase() === "k")) {
+      if (event.defaultPrevented || event.isComposing) return;
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.key === ",") {
+        event.preventDefault();
+        setSettingsSection(undefined);
+        setPanel("settings");
+        return;
+      }
+      if (panel) return;
+      if (mod && (event.code === "KeyK" || event.key.toLowerCase() === "k")) {
         event.preventDefault();
         openSearch();
       } else if (event.altKey && event.code === "KeyN") {
@@ -168,8 +178,10 @@ function App() {
       <Sidebar workspace={workspace} workspaces={workspaces} error={connectionError} historyError={state.historyError}
         historyLoading={state.historyLoading} open={sidebarOpen} searchOpen={searchOpen}
         toggleSearch={() => searchOpen ? setSearchOpen(false) : openSearch()} tasks={summaries} selectedId={selectedId}
-        onNew={newTask} onClose={() => setSidebarOpen(false)} onWorkspace={() => setPanel("workspace")} onProviders={() => setPanel("providers")}
+        onNew={newTask} onClose={() => setSidebarOpen(false)} onWorkspace={() => setPanel("workspace")}
+        onProviders={() => { setSettingsSection("providers"); setPanel("settings"); }}
         onSettings={() => { setSettingsSection(undefined); setPanel("settings"); }}
+        onProfile={() => { setSettingsSection("profile"); setPanel("settings"); }}
         onArchivedChats={() => { setSettingsSection("archived"); setPanel("settings"); }}
         onSwitchWorkspace={(id) => switchWorkspace(id, false)}
         onSelect={(id) => { state.select(id); setSearchOpen(false); closeMobileSidebar(); }}
@@ -243,7 +255,8 @@ function App() {
 
         <footer className="statusbar">
           {usesClaude ? (
-            <button type="button" className="connection-button" title="管理模型提供商" onClick={() => setPanel("providers")}>
+            <button type="button" className="connection-button" title="管理模型提供商"
+              onClick={() => { setSettingsSection("providers"); setPanel("settings"); }}>
               <i className={`status-dot ${connectionError ? "offline" : !workspace ? "" : providerReady ? "online" : "waiting"}`} />
               <span>{connectionLabel}</span>
             </button>
@@ -259,15 +272,15 @@ function App() {
         workspace={workspace} workspaces={workspaces} error={connectionError} refresh={state.refresh} selectWorkspace={(id) => switchWorkspace(id)}
         addWorkspace={async (path) => { await state.addWorkspace(path); setSearchOpen(false); closeMobileSidebar(); }}
         removeWorkspaces={async (ids) => { await state.removeWorkspaces(ids); }} />
-      {panel === "providers" && (
-        <ProviderSettings profiles={providers} selectedId={provider?.id} close={() => setPanel(null)}
-          choose={!selectedId || usesClaude ? chooseProvider : undefined} save={state.saveProvider} remove={state.removeProvider} />
-      )}
       <SettingsPanel
         open={panel === "settings"}
         initialSection={settingsSection}
         close={() => setPanel((current) => current === "settings" ? null : current)}
-        onOpenProviders={() => setPanel("providers")}
+        providers={providers}
+        selectedProviderId={provider?.id}
+        chooseProvider={!selectedId || usesClaude ? chooseProvider : undefined}
+        saveProvider={state.saveProvider}
+        removeProvider={state.removeProvider}
         workspaces={workspaces}
         listArchived={state.listArchived}
         unarchiveThreads={async (workspaceId, ids) => { await state.archiveThreads(ids, false, workspaceId); }}

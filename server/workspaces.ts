@@ -76,11 +76,20 @@ export function openWorkspaceStore(database: DatabaseSync, defaultPath: string) 
     return listSql.all(defaultPath) as RegisteredWorkspace[];
   }
 
-  let defaultWorkspace = register(defaultPath);
+  function ensureDefault() {
+    const existing = list();
+    if (existing.length > 0) return existing[0];
+    // Only bootstrap the default directory when the store is empty (first launch or用户清空了全部工作区).
+    return register(defaultPath);
+  }
+
+  // Persist user removals across restarts: do not re-register defaultPath if other workspaces remain.
+  let defaultWorkspace = ensureDefault();
   const previous = database.prepare("SELECT DISTINCT workspace FROM threads WHERE workspace NOT IN (SELECT path FROM workspaces)").all();
   for (const { workspace } of previous) {
     register(String(workspace));
   }
+  defaultWorkspace = byId.get(defaultWorkspace.id) as RegisteredWorkspace | undefined ?? ensureDefault();
 
   return {
     get defaultWorkspace() {
@@ -99,10 +108,7 @@ export function openWorkspaceStore(database: DatabaseSync, defaultPath: string) 
         removed.push(workspace);
       }
       if (removed.length === 0) return removed;
-      if (!byId.get(defaultWorkspace.id)) {
-        defaultWorkspace = list()[0] ?? register(defaultPath);
-      }
-      if (list().length === 0) defaultWorkspace = register(defaultPath);
+      defaultWorkspace = ensureDefault();
       return removed;
     },
   };
@@ -118,5 +124,5 @@ export async function describeWorkspace({ id, path }: RegisteredWorkspace): Prom
   } catch {
     // History remains available when Git or the directory cannot be reached.
   }
-  return { id, name: basename(path) || path, path, branch, hasApiKey: Boolean(process.env.ANTHROPIC_API_KEY?.trim()) };
+  return { id, name: basename(path) || path, path, branch };
 }

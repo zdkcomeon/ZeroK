@@ -11,7 +11,10 @@
 | 位置 | 用途 |
 |------|------|
 | `.zerok/config.toml` | 非密钥配置：模型提供商列表、`[ui]` 外观偏好（主题、字体、字号）等 |
+| `.zerok/profile.json` | 用户资料：昵称、自定义头像（data URL），文件权限 `0600` |
 | `.zerok/auth.json` | 密钥：提供商 API Key 等，文件权限 `0600`，禁止写入 `config.toml` |
+| `.zerok/mcp.json` | MCP 服务器列表（名称、传输方式、命令/URL、启用状态），文件权限 `0600` |
+| `.zerok/skills.json` | Skills 启用方式（all/selected/none）与自定义技能列表，文件权限 `0600` |
 | `.zerok/zerok.sqlite` | 工作区登记、任务/会话历史等结构化数据 |
 
 数据根目录由 `ZEROK_DATA_DIR` 决定；未设置时开发模式用项目旁 `.zerok/`，桌面端用 Application Support 下的数据目录。读写配置统一走 `server/user-config.ts`（或同等封装），不要另起一套路径。
@@ -34,5 +37,10 @@
 
 - 配置读写：`server/user-config.ts`
 - 外观偏好类型：`shared/preferences.ts`
+- 用户资料类型：`shared/profile.ts`
+- MCP / Skills 类型：`shared/extensions.ts`
 - 偏好 API：`GET/PUT /api/preferences`
-- 前端缓存与应用：`src/theme.ts`、设置页 `src/SettingsPanel.tsx`
+- 资料 API：`GET/PUT /api/profile`
+- MCP API：`GET/PUT /api/mcp`
+- Skills API：`GET/PUT /api/skills`
+- 前端缓存与应用：`src/theme.ts`、`src/profile.ts`、设置页 `src/SettingsPanel.tsx`、`src/ExtensionsSettings.tsx`

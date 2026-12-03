@@ -4,6 +4,11 @@ import { parse, stringify } from "smol-toml";
 import {
   defaultPreferences, isFontFamily, isFontSize, isTheme, type AppPreferences,
 } from "../shared/preferences";
+import {
+  defaultMcpConfig, defaultSkillsConfig, normalizeMcpConfig, normalizeSkillsConfig,
+  type McpConfigFile, type SkillsConfigFile,
+} from "../shared/extensions";
+import { defaultProfile, normalizeProfile, type UserProfile } from "../shared/profile";
 import type { ProviderAuth } from "../shared/providers";
 
 /** Saved provider profile without secrets. Mirrors Codex-style config.toml entries. */
@@ -35,6 +40,18 @@ export function configPath(dataRoot: string) {
 
 export function authPath(dataRoot: string) {
   return join(zerokDir(dataRoot), "auth.json");
+}
+
+export function profilePath(dataRoot: string) {
+  return join(zerokDir(dataRoot), "profile.json");
+}
+
+export function mcpPath(dataRoot: string) {
+  return join(zerokDir(dataRoot), "mcp.json");
+}
+
+export function skillsPath(dataRoot: string) {
+  return join(zerokDir(dataRoot), "skills.json");
 }
 
 function ensureZerokDir(dataRoot: string) {
@@ -139,6 +156,54 @@ export function readUiPreferences(dataRoot: string): AppPreferences {
 export function writeUiPreferences(dataRoot: string, preferences: AppPreferences) {
   const current = readConfig(dataRoot);
   writeConfig(dataRoot, { ...current, ui: preferences });
+}
+
+export function readProfile(dataRoot: string): UserProfile {
+  const path = profilePath(dataRoot);
+  if (!existsSync(path)) return { ...defaultProfile };
+  try {
+    return normalizeProfile(JSON.parse(readFileSync(path, "utf8")));
+  } catch (error) {
+    console.error(`user_config.profile_read_failed path=${path}`, error);
+    throw new Error("无法读取 profile.json，请检查文件格式。");
+  }
+}
+
+export function writeProfile(dataRoot: string, profile: UserProfile) {
+  ensureZerokDir(dataRoot);
+  writeAtomic(profilePath(dataRoot), `${JSON.stringify(normalizeProfile(profile), null, 2)}\n`, 0o600);
+}
+
+export function readMcpConfig(dataRoot: string): McpConfigFile {
+  const path = mcpPath(dataRoot);
+  if (!existsSync(path)) return { ...defaultMcpConfig, servers: [] };
+  try {
+    return normalizeMcpConfig(JSON.parse(readFileSync(path, "utf8")));
+  } catch (error) {
+    console.error(`user_config.mcp_read_failed path=${path}`, error);
+    throw new Error("无法读取 mcp.json，请检查文件格式。");
+  }
+}
+
+export function writeMcpConfig(dataRoot: string, config: McpConfigFile) {
+  ensureZerokDir(dataRoot);
+  writeAtomic(mcpPath(dataRoot), `${JSON.stringify(normalizeMcpConfig(config), null, 2)}\n`, 0o600);
+}
+
+export function readSkillsConfig(dataRoot: string): SkillsConfigFile {
+  const path = skillsPath(dataRoot);
+  if (!existsSync(path)) return { ...defaultSkillsConfig, skills: [] };
+  try {
+    return normalizeSkillsConfig(JSON.parse(readFileSync(path, "utf8")));
+  } catch (error) {
+    console.error(`user_config.skills_read_failed path=${path}`, error);
+    throw new Error("无法读取 skills.json，请检查文件格式。");
+  }
+}
+
+export function writeSkillsConfig(dataRoot: string, config: SkillsConfigFile) {
+  ensureZerokDir(dataRoot);
+  writeAtomic(skillsPath(dataRoot), `${JSON.stringify(normalizeSkillsConfig(config), null, 2)}\n`, 0o600);
 }
 
 export function readAuth(dataRoot: string): ZeroKAuth {

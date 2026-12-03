@@ -1,15 +1,13 @@
-import { Cable, ChevronRight, CircleAlert, ExternalLink, KeyRound, Plus, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { Cable, ChevronRight, CircleAlert, Plus } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
-  defaultProviderId, providerAuthLabels, providerIsReady, providerPresets,
+  providerAuthLabels, providerPresets,
   type ProviderAuth, type ProviderInput, type ProviderProfile,
 } from "../shared/providers";
-import { SidePanel } from "./WorkspaceChrome";
 
-interface Props {
+export interface ProvidersSettingsProps {
   profiles: ProviderProfile[];
   selectedId?: string;
-  close: () => void;
   choose?: (profile: ProviderProfile) => void;
   save: (input: ProviderInput, id?: string) => Promise<ProviderProfile>;
   remove: (id: string) => Promise<void>;
@@ -17,11 +15,11 @@ interface Props {
 
 interface EditorProps {
   profile?: ProviderProfile;
-  save: Props["save"];
-  remove: Props["remove"];
+  save: ProvidersSettingsProps["save"];
+  remove: ProvidersSettingsProps["remove"];
   onSaved: (profile: ProviderProfile) => void;
   onRemoved: () => void;
-  choose: Props["choose"];
+  choose: ProvidersSettingsProps["choose"];
 }
 
 function ProviderEditor({ profile, save, remove, onSaved, onRemoved, choose }: EditorProps) {
@@ -53,8 +51,8 @@ function ProviderEditor({ profile, save, remove, onSaved, onRemoved, choose }: E
       setFields({ name: result.name, baseUrl: result.baseUrl, auth: result.auth, models: result.models.join("\n") });
       setSaved(true);
       onSaved(result);
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "保存失败，请重试。");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "保存失败，请重试。");
     } finally {
       setBusy(false);
     }
@@ -67,8 +65,8 @@ function ProviderEditor({ profile, save, remove, onSaved, onRemoved, choose }: E
     try {
       await remove(profile.id);
       onRemoved();
-    } catch (error) {
-      setError(error instanceof Error ? error.message : "移除失败，请重试。");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "移除失败，请重试。");
       setBusy(false);
     }
   }
@@ -140,52 +138,43 @@ function ProviderEditor({ profile, save, remove, onSaved, onRemoved, choose }: E
   );
 }
 
-export function ProviderSettings({ profiles, selectedId, close, choose, save, remove }: Props) {
-  const [editing, setEditing] = useState(selectedId ?? defaultProviderId);
+function firstEditableId(profiles: ProviderProfile[], selectedId?: string) {
+  if (selectedId && profiles.some((item) => item.id === selectedId)) return selectedId;
+  return profiles[0]?.id ?? "new";
+}
+
+export function ProvidersSettingsSection({ profiles, selectedId, choose, save, remove }: ProvidersSettingsProps) {
+  const [editing, setEditing] = useState(() => firstEditableId(profiles, selectedId));
+
+  useEffect(() => {
+    if (editing === "new") return;
+    if (profiles.some((item) => item.id === editing)) return;
+    setEditing(firstEditableId(profiles, selectedId));
+  }, [profiles, selectedId, editing]);
+
   const profile = profiles.find(({ id }) => id === editing);
+
   return (
-    <SidePanel open close={close} titleId="providers-title" className="provider-dialog">
-      <div className="dialog-body">
-        <header className="dialog-header">
-          <div className="dialog-icon"><Cable size={21} /></div>
-          <button type="button" className="icon-button" aria-label="关闭模型提供商" onClick={close}><X size={19} /></button>
-        </header>
-        <h2 id="providers-title">模型提供商</h2>
-        <p className="dialog-lead">配置 Claude Agent 使用的模型和 Anthropic 兼容提供商。</p>
-        <div className="provider-list">
-          {profiles.map((item) => (
-            <button className={`provider-row${editing === item.id ? " is-selected" : ""}`} type="button" key={item.id}
-              onClick={() => setEditing(item.id)} aria-pressed={editing === item.id}>
-              <Cable size={15} /><strong>{item.name}</strong>
-              <span>{item.auth === "none" ? "无需密钥" : item.hasKey ? `${item.models.length} 个模型` : "待配置"}</span>
-              <ChevronRight size={14} />
-            </button>
-          ))}
-          <button type="button" className="provider-row add-provider" onClick={() => setEditing("new")} aria-pressed={editing === "new"}>
-            <Plus size={16} /> 添加提供商
+    <section className="settings-block settings-providers">
+      <div className="provider-list">
+        {profiles.map((item) => (
+          <button className={`provider-row${editing === item.id ? " is-selected" : ""}`} type="button" key={item.id}
+            onClick={() => setEditing(item.id)} aria-pressed={editing === item.id}>
+            <Cable size={15} /><strong>{item.name}</strong>
+            <span>{item.auth === "none" ? "无需密钥" : item.hasKey ? `${item.models.length} 个模型` : "待配置"}</span>
+            <ChevronRight size={14} />
           </button>
-        </div>
-        {profile?.source === "env" ? (
-          <section className="dialog-section">
-            <h3><KeyRound size={16} /> 环境变量配置
-              <span className={`tag ${profile.hasKey ? "tag-green" : "tag-warm"}`}>{profile.hasKey ? "已配置" : "待配置"}</span>
-            </h3>
-            <p>在 <code>.env</code> 设置 <code>ANTHROPIC_API_KEY</code> 后重启服务，或用上方按钮添加其他提供商。</p>
-            <div className="path-box"><code>ANTHROPIC_API_KEY=…</code></div>
-            <div className="provider-form-actions">
-              <a className="dialog-link" href="https://platform.claude.com/" target="_blank" rel="noreferrer">
-                打开 Claude Console <ExternalLink size={13} />
-              </a>
-              {choose && <button type="button" className="secondary-button" disabled={!providerIsReady(profile)} onClick={() => choose(profile)}>
-                使用此提供商
-              </button>}
-            </div>
-          </section>
-        ) : (
-          <ProviderEditor key={editing} profile={profile} choose={choose} save={save} remove={remove}
-            onSaved={(saved) => setEditing(saved.id)} onRemoved={() => setEditing(defaultProviderId)} />
-        )}
+        ))}
+        <button type="button" className="provider-row add-provider" onClick={() => setEditing("new")} aria-pressed={editing === "new"}>
+          <Plus size={16} /> 添加提供商
+        </button>
       </div>
-    </SidePanel>
+      {profiles.length === 0 && (
+        <p className="provider-empty">还没有模型提供商。添加 Anthropic 兼容地址和密钥后即可开始使用。</p>
+      )}
+      <ProviderEditor key={editing} profile={profile} choose={choose} save={save} remove={remove}
+        onSaved={(saved) => setEditing(saved.id)}
+        onRemoved={() => setEditing(firstEditableId(profiles.filter((item) => item.id !== profile?.id), selectedId))} />
+    </section>
   );
 }

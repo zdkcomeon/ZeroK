@@ -24,11 +24,11 @@ bun run dev:app
 
 Electron 会自动拉起本地服务并打开窗口。日常调试用这条命令即可，不必每次打包 `.app`。
 
-Claude Agent 使用应用中的模型提供商，也可以复制 `.env.example` 为 `.env` 并设置 `ANTHROPIC_API_KEY`。Codex 使用运行 ZeroK 服务的用户已有的 Codex 登录和模型配置，也可通过 `OPENAI_API_KEY` 配置 API 密钥。浏览器模式下默认工作区是 ZeroK 项目目录；桌面端默认是用户主目录，也可通过 `AGENT_WORKSPACE` 指定。
+Claude Agent 的 API 密钥在应用「设置 → 模型提供商」中配置，会写入本机 `.zerok/auth.json`，不再通过 `.env` 的 `ANTHROPIC_API_KEY` 读取。Codex 使用运行 ZeroK 服务的用户已有的 Codex 登录和模型配置，也可通过 `OPENAI_API_KEY` 配置 API 密钥。浏览器模式下默认工作区是 ZeroK 项目目录；桌面端默认是用户主目录，也可通过 `AGENT_WORKSPACE` 指定。
 
 ## Claude 模型提供商
 
-1. 打开「模型提供商」→「添加提供商」。可选 Anthropic、DeepSeek、智谱 GLM、MiniMax、OpenRouter、Ollama 预设，也可输入自己的 Base URL、认证方式和模型 ID（每行一个）。
+1. 打开「设置 → 模型提供商」→「添加提供商」。可选 Anthropic、DeepSeek、智谱 GLM、MiniMax、OpenRouter、Ollama 预设，也可输入自己的 Base URL、认证方式和模型 ID（每行一个）。
 2. 保存后，从输入框底部选择提供商和模型。下一轮会沿用当前任务的上下文，并发往新选的提供商。
 
 Base URL 必须提供 Anthropic Messages API。仅提供 OpenAI Chat Completions 格式的接口，需要通过 Anthropic 兼容网关接入。使用文件和终端工具时请选择支持工具调用的模型。

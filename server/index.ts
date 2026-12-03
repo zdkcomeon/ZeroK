@@ -6,16 +6,20 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express, { type ErrorRequestHandler, type Response } from "express";
 import { agentModes, agents, maxPromptLength, modes, type Agent, type Mode, type StreamEvent, type Turn } from "../shared/protocol";
-import { defaultProviderId } from "../shared/providers";
 import { runAgent, safeError } from "./agent";
 import { runCodexAgent } from "./codex-agent";
 import { openDatabase } from "./database";
 import { createInteractions, readDecision } from "./interactions";
+import { normalizeMcpConfig, normalizeSkillsConfig } from "../shared/extensions";
 import { normalizePreferences } from "../shared/preferences";
+import { normalizeProfile } from "../shared/profile";
 import { migrateProvidersFromDatabase, openProviderStore, providerRoutes, providerRuntime } from "./providers";
 import { createSessionStore } from "./session-store";
 import { openThreadStore, publicThread, uuidPattern, type StoredThread } from "./store";
-import { readUiPreferences, writeUiPreferences } from "./user-config";
+import {
+  readMcpConfig, readProfile, readSkillsConfig, readUiPreferences,
+  writeMcpConfig, writeProfile, writeSkillsConfig, writeUiPreferences,
+} from "./user-config";
 import { browseDirectories, describeWorkspace, openWorkspaceStore, workspaceDirectory, workspacePath } from "./workspaces";
 
 const appRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -93,7 +97,7 @@ api.use((req, res, next) => {
   }
   next();
 });
-api.use(express.json({ limit: "256kb" }));
+api.use(express.json({ limit: "1mb" }));
 api.use("/providers", providerRoutes(providerStore));
 
 api.get("/preferences", (_req, res) => {
@@ -109,6 +113,54 @@ api.put("/preferences", (req, res) => {
     res.json(preferences);
   } catch (error) {
     console.error(`user_preferences.save_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+api.get("/profile", (_req, res) => {
+  res.json(readProfile(dataRoot));
+});
+api.put("/profile", (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const profile = normalizeProfile(req.body);
+    writeProfile(dataRoot, profile);
+    console.info(`user_profile.saved requestId=${requestId} nicknameLength=${profile.nickname.length} hasAvatar=${Boolean(profile.avatarDataUrl)} elapsedMs=${Date.now() - startedAt}`);
+    res.json(profile);
+  } catch (error) {
+    console.error(`user_profile.save_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+api.get("/mcp", (_req, res) => {
+  res.json(readMcpConfig(dataRoot));
+});
+api.put("/mcp", (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const config = normalizeMcpConfig(req.body);
+    writeMcpConfig(dataRoot, config);
+    console.info(`user_mcp.saved requestId=${requestId} count=${config.servers.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json(config);
+  } catch (error) {
+    console.error(`user_mcp.save_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+api.get("/skills", (_req, res) => {
+  res.json(readSkillsConfig(dataRoot));
+});
+api.put("/skills", (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const config = normalizeSkillsConfig(req.body);
+    writeSkillsConfig(dataRoot, config);
+    console.info(`user_skills.saved requestId=${requestId} mode=${config.mode} count=${config.skills.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json(config);
+  } catch (error) {
+    console.error(`user_skills.save_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
     throw error;
   }
 });
@@ -325,20 +377,18 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   let model = "";
   let providerInfo: Pick<Turn, "providerId" | "providerName"> = {};
   if (agent === "claude") {
-    const providerId = body.providerId ?? defaultProviderId;
-    const provider = typeof providerId === "string" ? providerStore.get(providerId) : undefined;
-    if (typeof body.model !== "string" || !provider || !provider.models.includes(body.model)) {
-      res.status(400).json({ error: "找不到该提供商或模型，请刷新列表并重新选择。" });
+    const providerId = typeof body.providerId === "string" ? body.providerId : "";
+    const provider = providerId ? providerStore.get(providerId) : undefined;
+    if (!providerId || typeof body.model !== "string" || !provider || !provider.models.includes(body.model)) {
+      res.status(400).json({ error: "找不到该提供商或模型，请先在设置中添加并选择。" });
       return;
     }
     if (provider.auth !== "none" && !provider.apiKey) {
-      res.status(503).json({ error: providerId === defaultProviderId
-        ? "未配置 ANTHROPIC_API_KEY。可在 .env 中设置，或在「模型提供商」中添加其他配置。"
-        : "该提供商缺少 API 密钥，请先完成配置。" });
+      res.status(503).json({ error: "该提供商缺少 API 密钥，请在「模型提供商」中完成配置。" });
       return;
     }
     model = body.model;
-    providerInfo = { providerId, providerName: providerId === defaultProviderId ? "Claude" : provider.name };
+    providerInfo = { providerId, providerName: provider.name };
     runtime = providerRuntime(provider, model);
   }
   const now = Date.now();
@@ -386,7 +436,15 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   const runOptions = { workspace: workspace.path, thread, turn, emit, saveSession: () => store.save(thread) };
   try {
     if (runtime) {
-      await runAgent({ ...runOptions, runtime, sessionStore, abortController: controller, canUseTool: interactions.canUseTool });
+      await runAgent({
+        ...runOptions,
+        runtime,
+        sessionStore,
+        abortController: controller,
+        canUseTool: interactions.canUseTool,
+        mcpServers: readMcpConfig(dataRoot).servers,
+        skills: readSkillsConfig(dataRoot),
+      });
     } else {
       await runCodexAgent({ ...runOptions, signal: controller.signal });
     }

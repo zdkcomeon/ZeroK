@@ -1,11 +1,14 @@
 import {
   Archive, ArrowUp, BookOpen, Cable, Check, ChevronDown, ChevronRight, CircleAlert, Command, Copy,
-  ExternalLink, Folder, FolderOpen, HardDrive, MessageSquare, PanelLeft, Plus, Search, Settings, Square, SquareCheck,
-  Trash2, X,
+  ExternalLink, Folder, FolderOpen, HardDrive, Keyboard, MessageSquare, PanelLeft, Plus, Search, Settings,
+  Square, SquareCheck, Trash2, UserRound, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { DirectoryListing, ThreadSummary, Workspace } from "../shared/protocol";
 import { get } from "./api";
+import {
+  profileDisplayName, profileInitial, readProfileCache, subscribeProfile, type UserProfile,
+} from "./profile";
 import { applyPreferences, readPreferences } from "./theme";
 
 export function WorkspaceDropdown({
@@ -145,6 +148,7 @@ interface SidebarProps {
   onSwitchWorkspace: (id: string) => void;
   onProviders: () => void;
   onSettings: () => void;
+  onProfile: () => void;
   onArchivedChats: () => void;
   removeWorkspaces: (ids: string[]) => Promise<void>;
   tasks: ThreadSummary[];
@@ -204,13 +208,17 @@ function taskDate(timestamp: number) {
 
 export function Sidebar(props: SidebarProps) {
   const { workspace, workspaces, error, historyError, historyLoading, open, searchOpen, toggleSearch, onNew, onClose, onWorkspace,
-    onSwitchWorkspace, onProviders, onSettings, onArchivedChats, removeWorkspaces, tasks, selectedId, onSelect, archiveThreads } = props;
+    onSwitchWorkspace, onProviders, onSettings, onProfile, onArchivedChats, removeWorkspaces, tasks, selectedId, onSelect, archiveThreads } = props;
   const [filter, setFilter] = useState("");
   const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(null);
   const [checkedTaskIds, setCheckedTaskIds] = useState<string[]>([]);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [profile, setProfile] = useState<UserProfile>(readProfileCache);
+  const accountRef = useRef<HTMLDivElement>(null);
+  const modKey = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
   useEffect(() => {
     applyPreferences(readPreferences());
     const systemTheme = matchMedia("(prefers-color-scheme: dark)");
@@ -230,6 +238,22 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     setCheckedTaskIds([]);
   }, [workspace?.id]);
+  useEffect(() => {
+    if (!accountOpen) return;
+    const onPointer = (event: MouseEvent) => {
+      if (!accountRef.current?.contains(event.target as Node)) setAccountOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAccountOpen(false);
+    };
+    window.addEventListener("mousedown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onPointer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [accountOpen]);
+  useEffect(() => subscribeProfile(setProfile), []);
   const query = searchOpen ? filter.trim().toLowerCase() : "";
   const matches = query ? tasks.filter((task) => task.title.toLowerCase().includes(query)) : tasks;
   const allTasksChecked = matches.length > 0 && matches.every((task) => checkedTaskIds.includes(task.id));
@@ -380,13 +404,36 @@ export function Sidebar(props: SidebarProps) {
                     {expanded && (historyError ? <div className="project-tasks-status" role="alert">{historyError}</div>
                       : historyLoading ? <div className="project-tasks-status" role="status">正在加载任务…</div>
                       : tasks.length ? tasks.map((task) => (
-                        <button type="button" key={task.id} className={`task-item project-task${task.id === selectedId ? " is-selected" : ""}`}
-                          aria-current={task.id === selectedId ? "page" : undefined} title={task.title}
+                        <div
+                          key={task.id}
+                          className={`project-task-row${task.id === selectedId ? " is-selected" : ""}`}
                           onContextMenu={(event) => openTaskMenu(event, task)}
-                          onClick={() => onSelect(task.id)}>
-                          {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={14} />}
-                          <span className="task-title">{task.title}</span>
-                        </button>
+                        >
+                          <button
+                            type="button"
+                            className="project-task-main"
+                            aria-current={task.id === selectedId ? "page" : undefined}
+                            title={task.title}
+                            onClick={() => onSelect(task.id)}
+                          >
+                            {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={14} />}
+                            <span className="task-title">{task.title}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="project-task-archive"
+                            disabled={archiveBusy || task.status === "running"}
+                            aria-label={`归档 ${task.title}`}
+                            title="归档"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (!window.confirm(`确定归档「${task.title}」？归档后可在设置里的已归档聊天中恢复。`)) return;
+                              void applyArchive(true, [task.id]);
+                            }}
+                          >
+                            <Archive size={13} />
+                          </button>
+                        </div>
                       )) : <div className="project-tasks-status">还没有任务</div>)}
                   </div>
                 </div>
@@ -394,21 +441,10 @@ export function Sidebar(props: SidebarProps) {
             })}
           </div>
         )}
-        <button type="button" className="nav-item" onClick={onProviders}>
-          <Cable size={16} /><span>模型提供商</span>
-        </button>
-        <button type="button" className="nav-item" onClick={onSettings}>
-          <Settings size={16} /><span>设置</span>
-        </button>
       </nav>
       <div className="task-list">
         <div className="task-list-heading">
           <span>任务记录</span>
-          <div className="task-list-actions">
-            <button type="button" className="text-button" disabled={!workspace} onClick={onArchivedChats}>
-              已归档
-            </button>
-          </div>
         </div>
         {matches.length > 0 && (
           <div className="task-select-bar">
@@ -451,15 +487,67 @@ export function Sidebar(props: SidebarProps) {
           </div>
         )}
       </div>
-      <button type="button" className="local-card" onClick={onWorkspace} aria-label="查看本机工作区">
-        <span className="local-icon"><HardDrive size={17} /></span>
-        <span className="local-copy"><strong>本机工作区</strong>
-          <span><i className={`status-dot ${error ? "offline" : workspace ? "online" : ""}`} />
-            {error ? "服务未连接" : workspace ? "本地服务已连接" : "正在连接本地服务"}
+      <div className="account-menu" ref={accountRef}>
+        {accountOpen && (
+          <div className="account-popover" role="menu" aria-label="我的菜单">
+            <button type="button" role="menuitem" className="account-popover-item" onClick={() => {
+              setAccountOpen(false);
+              onProfile();
+            }}>
+              <UserRound size={15} /><span>我的信息</span>
+            </button>
+            <button type="button" role="menuitem" className="account-popover-item" onClick={() => {
+              setAccountOpen(false);
+              onSettings();
+            }}>
+              <Settings size={15} /><span>设置</span><kbd>{modKey},</kbd>
+            </button>
+            <button type="button" role="menuitem" className="account-popover-item" onClick={() => {
+              setAccountOpen(false);
+              onWorkspace();
+            }}>
+              <HardDrive size={15} /><span>本机工作区</span>
+            </button>
+            <button type="button" role="menuitem" className="account-popover-item" onClick={() => {
+              setAccountOpen(false);
+              onArchivedChats();
+            }}>
+              <Archive size={15} /><span>已归档的聊天</span>
+            </button>
+            <button type="button" role="menuitem" className="account-popover-item" onClick={() => {
+              setAccountOpen(false);
+              onProviders();
+            }}>
+              <Cable size={15} /><span>模型提供商</span>
+            </button>
+            <a className="account-popover-item" role="menuitem" href={quickstart} target="_blank" rel="noreferrer"
+              onClick={() => setAccountOpen(false)}>
+              <BookOpen size={15} /><span>文档</span><ExternalLink size={12} className="account-popover-external" />
+            </a>
+            <div className="account-popover-sep" />
+            <button type="button" role="menuitem" className="account-popover-item" disabled title="快捷键说明即将支持">
+              <Keyboard size={15} /><span>快捷键</span><kbd>⌃⇧/</kbd>
+            </button>
+          </div>
+        )}
+        <button type="button" className={`local-card account-card${accountOpen ? " is-open" : ""}`}
+          aria-label="打开我的菜单" aria-haspopup="menu" aria-expanded={accountOpen}
+          onClick={() => setAccountOpen((current) => !current)}>
+          <span className="account-avatar" aria-hidden="true">
+            {profile.avatarDataUrl
+              ? <img src={profile.avatarDataUrl} alt="" />
+              : <span>{profileInitial(profile)}</span>}
           </span>
-        </span>
-        <ChevronRight className="local-arrow" size={15} />
-      </button>
+          <span className="local-copy">
+            <strong>{profileDisplayName(profile)}</strong>
+            <span>
+              <i className={`status-dot ${error ? "offline" : workspace ? "online" : ""}`} />
+              {error ? "服务未连接" : workspace ? "本地服务已连接" : "正在连接本地服务"}
+            </span>
+          </span>
+          <Settings className="local-arrow" size={15} />
+        </button>
+      </div>
       {actionError && (
         <div className="sidebar-action-error" role="alert">
           <CircleAlert size={14} /><span>{actionError}</span>

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { Router, type ErrorRequestHandler } from "express";
 import {
-  claudeModels, defaultProviderId, providerAuthLabels, type ProviderAuth, type ProviderConfig, type ProviderProfile,
+  providerAuthLabels, type ProviderAuth, type ProviderConfig, type ProviderProfile,
 } from "../shared/providers";
 import {
   type ConfigProvider, readAuth, readConfig, saveProviderFiles,
@@ -20,23 +20,10 @@ export interface ProviderRuntime {
   claudePricing: boolean;
 }
 
-function envProvider(): StoredProvider {
-  const token = process.env.ANTHROPIC_AUTH_TOKEN?.trim();
-  return {
-    id: defaultProviderId,
-    name: "Anthropic · 环境变量",
-    auth: token ? "bearer" : "api-key",
-    apiKey: token || process.env.ANTHROPIC_API_KEY?.trim() || undefined,
-    baseUrl: "",
-    models: Object.keys(claudeModels),
-  };
-}
-
 function toProfile({ apiKey, ...provider }: StoredProvider): ProviderProfile {
   return {
     ...provider,
     hasKey: Boolean(apiKey),
-    source: provider.id === defaultProviderId ? "env" : "saved",
   };
 }
 
@@ -148,11 +135,10 @@ export function migrateProvidersFromDatabase(dataRoot: string, database: Databas
 export function openProviderStore(dataRoot: string) {
   return {
     get(id: string) {
-      if (id === defaultProviderId) return envProvider();
       return loadSavedProviders(dataRoot).find((provider) => provider.id === id);
     },
     list() {
-      return [envProvider(), ...loadSavedProviders(dataRoot)].map(toProfile);
+      return loadSavedProviders(dataRoot).map(toProfile);
     },
     create(body: unknown) {
       const providers = loadSavedProviders(dataRoot);
@@ -206,17 +192,7 @@ export function providerRoutes(store: ReturnType<typeof openProviderStore>) {
 export function providerRuntime(provider: StoredProvider, model: string): ProviderRuntime {
   const env = { ...process.env };
   delete env.CLAUDECODE;
-  if (provider.id === defaultProviderId) {
-    env.ANTHROPIC_API_KEY = provider.auth === "api-key" ? provider.apiKey : "";
-    env.ANTHROPIC_AUTH_TOKEN = provider.auth === "bearer" ? provider.apiKey : "";
-    return {
-      // Resume would otherwise reuse the model stored by the previous provider.
-      model: model === "default" ? env.ANTHROPIC_MODEL?.trim() || "default" : model,
-      env, secret: provider.apiKey, claudePricing: !env.ANTHROPIC_BASE_URL,
-    };
-  }
-
-  // Override the SDK's inference settings for this process only, including auxiliary model calls.
+  // Clear host Anthropic/Claude env so installed apps only use UI-saved provider credentials.
   for (const name of Object.keys(env)) {
     if (/^(ANTHROPIC_|CLAUDE_CODE_(USE_|SKIP_.*_AUTH|OAUTH_TOKEN|SUBAGENT_MODEL))/.test(name)) delete env[name];
   }

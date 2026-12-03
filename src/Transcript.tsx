@@ -5,7 +5,7 @@ import { isValidElement, memo, useLayoutEffect, useRef, useState, type ReactNode
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { type Decision, type Interaction, type Thread, type ToolPart } from "../shared/protocol";
-import { defaultProviderId, modelLabel } from "../shared/providers";
+import { modelLabel } from "../shared/providers";
 import { CopyButton } from "./WorkspaceChrome";
 import type { ActiveTurn } from "./useWorkspace";
 
@@ -183,8 +183,8 @@ export function Transcript({ thread, active, respond }: TranscriptProps) {
                     {turn.elapsedMs !== undefined && <span>用时 {Math.max(1, Math.round(turn.elapsedMs / 1_000))} 秒</span>}
                     {agent === "claude" && (
                       <span>
-                        {turn.providerId && turn.providerId !== defaultProviderId && `${turn.providerName ?? "自定义提供商"} · `}
-                        {modelLabel(turn.providerId ?? defaultProviderId, turn.model)}
+                        {turn.providerName ? `${turn.providerName} · ` : ""}
+                        {modelLabel(turn.providerId ?? "", turn.model)}
                       </span>
                     )}
                     {agent !== "claude" && turn.model && <span>{turn.model}</span>}
