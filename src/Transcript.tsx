@@ -81,16 +81,17 @@ function summarizeTools(tools: ToolPart[]) {
 }
 
 const ToolActivity = memo(function ToolActivity({ tool }: { tool: ToolPart }) {
+  const label = toolLabels[tool.name];
   return (
     <details className="trail-tool">
       <summary>
-        <span className="trail-tool-icon">{tool.name === "Bash" ? <Terminal size={13} /> : <FileCode2 size={13} />}</span>
-        <span className="trail-tool-name">{toolLabels[tool.name] ?? tool.name}</span>
-        <code>{tool.name}</code>
+        <span className="trail-tool-icon">{tool.name === "Bash" ? <Terminal size={12} /> : <FileCode2 size={12} />}</span>
+        <span className="trail-tool-name">{label ?? tool.name}</span>
+        {label && <code>{tool.name}</code>}
         <span className={`trail-tool-status ${tool.status}`}>
           {tool.status === "running" && <LoaderCircle size={11} className="spin" />}{toolStatuses[tool.status]}
         </span>
-        <ChevronDown className="trail-chevron" size={13} />
+        <ChevronDown className="trail-chevron" size={12} />
       </summary>
       <div className="trail-tool-details">
         <span>输入</span><pre>{tool.input}</pre>
@@ -113,7 +114,7 @@ const ThinkingRow = memo(function ThinkingRow({
     <details className="trail-row trail-thinking" {...(openDefault ? { open: true } : {})}>
       <summary>
         <span>{duration ? `思考了 ${duration}` : "思考过程"}</span>
-        <ChevronDown className="trail-chevron" size={14} />
+        <ChevronDown className="trail-chevron" size={13} />
       </summary>
       <div className="trail-thinking-body">{text}</div>
     </details>
@@ -133,7 +134,7 @@ const ToolsRow = memo(function ToolsRow({
       <summary>
         <span>{summarizeTools(tools)}</span>
         {running && <LoaderCircle size={12} className="spin trail-spin" />}
-        <ChevronDown className="trail-chevron" size={14} />
+        <ChevronDown className="trail-chevron" size={13} />
       </summary>
       <div className="trail-tools-body">
         {tools.map((tool) => <ToolActivity key={tool.id} tool={tool} />)}

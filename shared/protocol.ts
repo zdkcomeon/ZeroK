@@ -65,6 +65,9 @@ export interface DirectoryEntry {
   path: string;
 }
 
+/** 任务标题来源：首条提示草稿、首轮自动整理、用户手动重命名。 */
+export type ThreadTitleSource = "prompt" | "auto" | "user";
+
 /** 工作区任务列表和任务详情共用的 JSON 摘要。 */
 export interface ThreadSummary {
   /** `id` 是任务 UUID。 */
@@ -84,6 +87,41 @@ export interface ThreadSummary {
   status: TurnStatus;
   /** `archived` 为 true 时表示任务已归档，默认列表不返回。 */
   archived?: boolean;
+  /** `pinned` 为 true 时任务置顶显示。 */
+  pinned?: boolean;
+  /** `pinnedAt` 是置顶时间，毫秒 Unix 时间戳；未置顶时省略。 */
+  pinnedAt?: number;
+  /** `unread` 为 true 时侧边栏显示未读标记。 */
+  unread?: boolean;
+  /**
+   * `titleSource` 说明当前标题如何产生。
+   * `prompt` 为首条用户输入草稿，`auto` 为首轮结束后自动整理，`user` 为手动重命名。
+   */
+  titleSource?: ThreadTitleSource;
+}
+
+/** 更新单个任务元数据的 JSON 请求；至少提供一个字段。 */
+export interface UpdateThreadRequest {
+  /**
+   * `title` 可选，去除两端空白后 1–200 个字符。
+   * 未同时传 `titleSource` 时写入后变为 `user`；自动重命名应显式传 `titleSource: "auto"`。
+   */
+  title?: string;
+  /**
+   * `titleSource` 可选，仅在同时提供 `title` 时生效。
+   * 可取 `auto`（根据会话内容自动整理）或 `user`（手动重命名）；省略时按 `user`。
+   */
+  titleSource?: Extract<ThreadTitleSource, "auto" | "user">;
+  /** `pinned` 可选，true 置顶，false 取消置顶。 */
+  pinned?: boolean;
+  /** `unread` 可选，true 标记未读，false 标记已读。 */
+  unread?: boolean;
+}
+
+/** 更新任务元数据后的 JSON 响应。 */
+export interface UpdateThreadResponse {
+  /** `thread` 为更新后的任务摘要。 */
+  thread: ThreadSummary;
 }
 
 /** 批量归档或取消归档任务的 JSON 请求。 */
@@ -225,6 +263,52 @@ export function updateParts(parts: Part[], update: PartUpdate): Part[] {
   return parts.map((part) => part.id === update.part.id ? update.part : part);
 }
 
-export function summarize({ id, workspaceId, title, updatedAt, status, agent, archived }: Thread): ThreadSummary {
-  return { id, workspaceId, title, updatedAt, status, agent, archived: Boolean(archived) };
+export function summarize(thread: Thread): ThreadSummary {
+  const { id, workspaceId, title, updatedAt, status, agent, archived, pinned, pinnedAt, unread, titleSource } = thread;
+  return {
+    id,
+    workspaceId,
+    title,
+    updatedAt,
+    status,
+    agent,
+    archived: Boolean(archived),
+    pinned: Boolean(pinned),
+    pinnedAt: pinned && pinnedAt ? pinnedAt : undefined,
+    unread: Boolean(unread),
+    titleSource: titleSource ?? "prompt",
+  };
+}
+
+/** 从文本截出短标题；自动命名优先走服务端主题生成，这里作草稿与回退。 */
+export function deriveSessionTitle(prompt: string, maxChars = 18): string {
+  const firstLine = prompt.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? prompt;
+  const cleaned = firstLine
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/[#>*_\-\[\]()（）]+/g, " ")
+    .replace(/^(请|麻烦|帮我|我想要?|能否|可以|帮忙)+/u, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "新任务";
+  if (/^(你是谁|你是什么|自我介绍|介绍一下你自己|你叫什么)/u.test(cleaned)
+    || /你是.*(模型|谁|什么|助手)/u.test(cleaned)
+    || /自我介绍一下/u.test(cleaned)) {
+    return "自我介绍";
+  }
+  if (/(浏览|了解|介绍|讲讲|看看).{0,16}(项目|仓库|代码库|代码结构|目录结构)/u.test(cleaned)) {
+    return "了解项目";
+  }
+  const chars = Array.from(cleaned);
+  if (chars.length <= maxChars) return cleaned;
+  return `${chars.slice(0, maxChars).join("")}…`;
+}
+
+/** 置顶任务排前，其余按最近更新时间倒序。 */
+export function compareThreadSummaries(a: ThreadSummary, b: ThreadSummary): number {
+  const pinnedA = a.pinned ? 1 : 0;
+  const pinnedB = b.pinned ? 1 : 0;
+  if (pinnedA !== pinnedB) return pinnedB - pinnedA;
+  if (pinnedA && pinnedB) return (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0);
+  return b.updatedAt - a.updatedAt;
 }

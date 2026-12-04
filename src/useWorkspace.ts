@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  summarize, updateParts, type ArchiveThreadsRequest, type ArchiveThreadsResponse, type CreateTurnRequest, type Decision,
-  type Interaction, type RegisterWorkspaceRequest, type RemoveThreadsRequest, type RemoveThreadsResponse,
-  type RemoveWorkspacesRequest, type RemoveWorkspacesResponse, type Thread, type ThreadSummary, type Workspace,
+  compareThreadSummaries, summarize, updateParts, type ArchiveThreadsRequest, type ArchiveThreadsResponse,
+  type CreateTurnRequest, type Decision, type Interaction, type RegisterWorkspaceRequest, type RemoveThreadsRequest,
+  type RemoveThreadsResponse, type RemoveWorkspacesRequest, type RemoveWorkspacesResponse, type Thread,
+  type ThreadSummary, type UpdateThreadRequest, type UpdateThreadResponse, type Workspace,
 } from "../shared/protocol";
 import type { ProviderInput, ProviderProfile } from "../shared/providers";
 import { get, post, readEvents, request } from "./api";
+import { isDocumentAttentive, notifyTaskFinished } from "./notifications";
 
 export interface ActiveTurn {
   workspaceId: string;
@@ -70,7 +72,20 @@ export function useWorkspace() {
   function select(id: string | null) {
     setNotice(null);
     selectView(workspaceId ?? null, id);
+    if (id && workspaceId) {
+      const summary = summaries[workspaceId]?.find((task) => task.id === id);
+      if (summary?.unread) {
+        void updateThread(id, { unread: false }, workspaceId).catch(() => undefined);
+      }
+    }
   }
+
+  useEffect(() => {
+    if (!workspaceId || !selectedId || !isDocumentAttentive()) return;
+    const summary = summaries[workspaceId]?.find((task) => task.id === selectedId);
+    if (!summary?.unread) return;
+    void updateThread(selectedId, { unread: false }, workspaceId).catch(() => undefined);
+  }, [workspaceId, selectedId, summaries]);
 
   useEffect(() => {
     const update = () => {
@@ -108,12 +123,42 @@ export function useWorkspace() {
       const merged = new Map(current[id]?.map((item) => [item.id, item]));
       for (const item of records) {
         const previous = merged.get(item.id);
-        if (!previous || item.updatedAt > previous.updatedAt || (item.updatedAt === previous.updatedAt && item.status !== "running")) {
+        if (!previous || item.updatedAt > previous.updatedAt || (item.updatedAt === previous.updatedAt && item.status !== "running")
+          || item.pinned !== previous.pinned || item.unread !== previous.unread || item.title !== previous.title
+          || item.pinnedAt !== previous.pinnedAt || item.titleSource !== previous.titleSource) {
           merged.set(item.id, item);
         }
       }
-      return { ...current, [id]: [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt) };
+      return { ...current, [id]: [...merged.values()].sort(compareThreadSummaries) };
     });
+  }
+
+  async function updateThread(threadId: string, patch: UpdateThreadRequest, targetWorkspaceId = workspaceId) {
+    if (!targetWorkspaceId || !threadId) return;
+    const response = await post(workspaceRoute(`/threads/${threadId}/update`, targetWorkspaceId), patch);
+    const result: UpdateThreadResponse = await response.json();
+    saveSummaries(targetWorkspaceId, [result.thread]);
+    setThreads((current) => {
+      const key = `${targetWorkspaceId}/${threadId}`;
+      const existing = current[key];
+      if (!existing) return current;
+      return { ...current, [key]: { ...existing, ...result.thread } };
+    });
+    return result.thread;
+  }
+
+  async function autoTitleThread(threadId: string, targetWorkspaceId = workspaceId) {
+    if (!targetWorkspaceId || !threadId) return;
+    const response = await post(workspaceRoute(`/threads/${threadId}/auto-title`, targetWorkspaceId), {});
+    const result: UpdateThreadResponse = await response.json();
+    saveSummaries(targetWorkspaceId, [result.thread]);
+    setThreads((current) => {
+      const key = `${targetWorkspaceId}/${threadId}`;
+      const existing = current[key];
+      if (!existing) return current;
+      return { ...current, [key]: { ...existing, ...result.thread } };
+    });
+    return result.thread;
   }
 
   useEffect(() => {
@@ -194,10 +239,23 @@ export function useWorkspace() {
           case "interaction-end":
             setActive((run) => run && { ...run, interactions: run.interactions.filter(({ id }) => id !== event.id) });
             break;
-          case "finish":
+          case "finish": {
             finished = true;
             saveView(event.thread);
+            if (event.thread.status !== "running") {
+              const viewing = viewRef.current.workspaceId === workspaceId && viewRef.current.threadId === threadId;
+              const attentive = viewing && isDocumentAttentive();
+              if (!viewing) {
+                void updateThread(threadId, { unread: true }, workspaceId).catch(() => undefined);
+              } else if (event.thread.unread) {
+                void updateThread(threadId, { unread: false }, workspaceId).catch(() => undefined);
+              }
+              if (!attentive) {
+                void notifyTaskFinished(event.thread.title, event.thread.status, threadId);
+              }
+            }
             break;
+          }
         }
       });
       if (!finished) throw new Error("与 Agent 的连接已中断，可刷新任务查看已保存的记录。");
@@ -226,7 +284,7 @@ export function useWorkspace() {
     historyLoading: Boolean(workspaceId && !Object.hasOwn(summaries, workspaceId) && historyError?.workspaceId !== workspaceId),
     historyError: historyError && historyError.workspaceId === workspaceId ? historyError.message : undefined,
     notice: notice && notice.workspaceId === workspaceId ? notice.message : undefined,
-    select, send, stop,
+    select, send, stop, updateThread, autoTitleThread,
     selectWorkspace(id: string) {
       if (id !== workspaceId) selectView(id, null);
     },
@@ -280,7 +338,7 @@ export function useWorkspace() {
           for (const thread of restored) merged.set(thread.id, thread);
           return {
             ...current,
-            [targetWorkspaceId]: [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt),
+            [targetWorkspaceId]: [...merged.values()].sort(compareThreadSummaries),
           };
         }
         return {

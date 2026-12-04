@@ -1,10 +1,12 @@
 import {
   Archive, ArrowUp, BookOpen, Cable, Check, ChevronDown, ChevronRight, CircleAlert, Command, Copy,
-  ExternalLink, Folder, FolderOpen, HardDrive, Keyboard, MessageSquare, PanelLeft, Plus, Search, Settings,
-  Square, SquareCheck, Trash2, UserRound, X,
+  Eye, EyeOff, ExternalLink, Folder, FolderOpen, HardDrive, Keyboard, MessageSquare, PanelLeft, Pencil,
+  Pin, PinOff, Plus, Search, Settings, Sparkles, Square, SquareCheck, Trash2, UserRound, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import type { DirectoryListing, ThreadSummary, Workspace } from "../shared/protocol";
+import {
+  deriveSessionTitle, type DirectoryListing, type Thread, type ThreadSummary, type UpdateThreadRequest, type Workspace,
+} from "../shared/protocol";
 import { get } from "./api";
 import {
   profileDisplayName, profileInitial, readProfileCache, subscribeProfile, type UserProfile,
@@ -122,6 +124,7 @@ interface ContextMenuItem {
   id: string;
   label: string;
   icon?: ReactNode;
+  shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -155,6 +158,8 @@ interface SidebarProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   archiveThreads: (ids: string[], archived: boolean) => Promise<void>;
+  updateThread: (id: string, patch: UpdateThreadRequest) => Promise<ThreadSummary | undefined>;
+  autoTitleThread: (id: string) => Promise<ThreadSummary | undefined>;
 }
 
 function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () => void }) {
@@ -169,8 +174,22 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
     node.style.top = `${Math.max(8, top)}px`;
   }, [menu.x, menu.y, menu.items]);
   useEffect(() => {
+    const run = (item: ContextMenuItem) => {
+      if (item.disabled) return;
+      item.onSelect();
+      onClose();
+    };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const match = menu.items.find((item) => item.shortcut?.toLowerCase() === key);
+      if (!match) return;
+      event.preventDefault();
+      run(match);
     };
     const onPointer = (event: MouseEvent) => {
       if (!ref.current?.contains(event.target as Node)) onClose();
@@ -185,13 +204,14 @@ function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () =>
       window.removeEventListener("scroll", onClose, true);
       window.removeEventListener("resize", onClose);
     };
-  }, [onClose]);
+  }, [menu.items, onClose]);
   return (
     <div ref={ref} className="context-menu" role="menu" style={{ left: menu.x, top: menu.y }}>
       {menu.items.map((item) => (
         <button key={item.id} type="button" role="menuitem" className={`context-menu-item${item.danger ? " is-danger" : ""}`}
           disabled={item.disabled} onClick={() => { if (item.disabled) return; item.onSelect(); onClose(); }}>
-          {item.icon}<span>{item.label}</span>
+          {item.icon}<span className="context-menu-label">{item.label}</span>
+          {item.shortcut ? <kbd className="context-menu-shortcut">{item.shortcut}</kbd> : null}
         </button>
       ))}
     </div>
@@ -208,15 +228,21 @@ function taskDate(timestamp: number) {
 
 export function Sidebar(props: SidebarProps) {
   const { workspace, workspaces, error, historyError, historyLoading, open, searchOpen, toggleSearch, onNew, onClose, onWorkspace,
-    onSwitchWorkspace, onProviders, onSettings, onProfile, onArchivedChats, removeWorkspaces, tasks, selectedId, onSelect, archiveThreads } = props;
+    onSwitchWorkspace, onProviders, onSettings, onProfile, onArchivedChats, removeWorkspaces, tasks, selectedId, onSelect,
+    archiveThreads, updateThread, autoTitleThread } = props;
   const [filter, setFilter] = useState("");
   const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [metaBusy, setMetaBusy] = useState(false);
   const [profile, setProfile] = useState<UserProfile>(readProfileCache);
   const accountRef = useRef<HTMLDivElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const renameLock = useRef<string | null>(null);
   const modKey = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
   useEffect(() => {
     applyPreferences(readPreferences());
@@ -246,6 +272,11 @@ export function Sidebar(props: SidebarProps) {
     };
   }, [accountOpen]);
   useEffect(() => subscribeProfile(setProfile), []);
+  useEffect(() => {
+    if (!renamingId) return;
+    renameInputRef.current?.focus();
+    renameInputRef.current?.select();
+  }, [renamingId]);
   const query = searchOpen ? filter.trim().toLowerCase() : "";
   const matches = query ? tasks.filter((task) => task.title.toLowerCase().includes(query)) : tasks;
 
@@ -259,6 +290,61 @@ export function Sidebar(props: SidebarProps) {
       setActionError(failure instanceof Error ? failure.message : "无法更新任务归档状态。");
     } finally {
       setArchiveBusy(false);
+    }
+  }
+
+  async function applyThreadMeta(id: string, patch: UpdateThreadRequest) {
+    if (metaBusy) return;
+    setMetaBusy(true);
+    setActionError("");
+    try {
+      await updateThread(id, patch);
+    } catch (failure) {
+      setActionError(failure instanceof Error ? failure.message : "无法更新任务。");
+    } finally {
+      setMetaBusy(false);
+    }
+  }
+
+  async function applyAutoRename(task: ThreadSummary) {
+    if (!workspace || metaBusy || archiveBusy || renamingId) return;
+    setMetaBusy(true);
+    setActionError("");
+    try {
+      await autoTitleThread(task.id);
+    } catch (failure) {
+      try {
+        const thread = await get<Thread>(`/threads/${task.id}?${new URLSearchParams({ workspaceId: workspace.id })}`);
+        const prompt = thread.turns[0]?.prompt?.trim() ?? "";
+        if (!prompt) throw failure;
+        await updateThread(task.id, { title: deriveSessionTitle(prompt), titleSource: "auto" });
+      } catch (fallbackError) {
+        setActionError(fallbackError instanceof Error ? fallbackError.message : "自动重命名失败。");
+      }
+    } finally {
+      setMetaBusy(false);
+    }
+  }
+
+  function beginRename(task: ThreadSummary) {
+    renameLock.current = null;
+    setRenamingId(task.id);
+    setRenameDraft(task.title);
+    setActionError("");
+  }
+
+  async function commitRename(id: string) {
+    if (renameLock.current === id) return;
+    renameLock.current = id;
+    const title = renameDraft.trim();
+    setRenamingId(null);
+    try {
+      if (!title) return;
+      const current = tasks.find((task) => task.id === id);
+      if (current && current.title === title) return;
+      await applyThreadMeta(id, { title });
+    } finally {
+      renameLock.current = null;
     }
   }
 
@@ -318,12 +404,39 @@ export function Sidebar(props: SidebarProps) {
   }
 
   function openTaskMenu(event: ReactMouseEvent, task: ThreadSummary) {
+    const renameBusy = metaBusy || Boolean(renamingId);
     openMenu(event, [
       {
-        id: "open",
-        label: "打开任务",
-        icon: <MessageSquare size={14} />,
-        onSelect: () => onSelect(task.id),
+        id: "rename",
+        label: "重命名",
+        icon: <Pencil size={14} />,
+        shortcut: "R",
+        disabled: renameBusy,
+        onSelect: () => beginRename(task),
+      },
+      {
+        id: "auto-rename",
+        label: "自动重命名会话",
+        icon: <Sparkles size={14} />,
+        shortcut: "A",
+        disabled: renameBusy || archiveBusy || !workspace,
+        onSelect: () => { void applyAutoRename(task); },
+      },
+      {
+        id: "pin",
+        label: task.pinned ? "取消置顶" : "置顶",
+        icon: task.pinned ? <PinOff size={14} /> : <Pin size={14} />,
+        shortcut: "P",
+        disabled: metaBusy,
+        onSelect: () => { void applyThreadMeta(task.id, { pinned: !task.pinned }); },
+      },
+      {
+        id: "unread",
+        label: task.unread ? "标记为已读" : "标记为未读",
+        icon: task.unread ? <Eye size={14} /> : <EyeOff size={14} />,
+        shortcut: "U",
+        disabled: metaBusy,
+        onSelect: () => { void applyThreadMeta(task.id, { unread: !task.unread }); },
       },
       {
         id: "archive",
@@ -333,6 +446,48 @@ export function Sidebar(props: SidebarProps) {
         onSelect: () => { void applyArchive(true, [task.id]); },
       },
     ]);
+  }
+
+  function taskRowClass(task: ThreadSummary) {
+    return [
+      task.id === selectedId ? "is-selected" : "",
+      task.unread ? "is-unread" : "",
+      task.pinned ? "is-pinned" : "",
+    ].filter(Boolean).join(" ");
+  }
+
+  function renderTaskTitle(task: ThreadSummary) {
+    if (renamingId === task.id) {
+      return (
+        <input
+          ref={renameInputRef}
+          className="task-rename-input"
+          value={renameDraft}
+          aria-label="重命名任务"
+          maxLength={200}
+          onChange={(event) => setRenameDraft(event.target.value)}
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              void commitRename(task.id);
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              setRenamingId(null);
+            }
+          }}
+          onBlur={() => { void commitRename(task.id); }}
+        />
+      );
+    }
+    return <span className="task-title">{task.title}</span>;
+  }
+
+  function renderTaskLeading(task: ThreadSummary) {
+    if (task.status === "running") return <span className="active-dot" />;
+    if (task.unread) return <span className="unread-dot" aria-hidden="true" />;
+    if (task.pinned) return <Pin size={14} className="task-pin-icon" aria-hidden="true" />;
+    return <MessageSquare size={14} />;
   }
 
   return (
@@ -388,19 +543,26 @@ export function Sidebar(props: SidebarProps) {
                       : tasks.length ? tasks.map((task) => (
                         <div
                           key={task.id}
-                          className={`project-task-row${task.id === selectedId ? " is-selected" : ""}`}
+                          className={`project-task-row ${taskRowClass(task)}`.trim()}
                           onContextMenu={(event) => openTaskMenu(event, task)}
                         >
-                          <button
-                            type="button"
-                            className="project-task-main"
-                            aria-current={task.id === selectedId ? "page" : undefined}
-                            title={task.title}
-                            onClick={() => onSelect(task.id)}
-                          >
-                            {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={14} />}
-                            <span className="task-title">{task.title}</span>
-                          </button>
+                          {renamingId === task.id ? (
+                            <div className="project-task-main is-editing">
+                              {renderTaskLeading(task)}
+                              {renderTaskTitle(task)}
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="project-task-main"
+                              aria-current={task.id === selectedId ? "page" : undefined}
+                              title={task.title}
+                              onClick={() => onSelect(task.id)}
+                            >
+                              {renderTaskLeading(task)}
+                              {renderTaskTitle(task)}
+                            </button>
+                          )}
                         </div>
                       )) : <div className="project-tasks-status">还没有任务</div>)}
                   </div>
@@ -417,14 +579,22 @@ export function Sidebar(props: SidebarProps) {
         {matches.length ? (
           <div className="task-list-items">
             {matches.map((task) => (
-              <button key={task.id} type="button" className={`task-item${task.id === selectedId ? " is-selected" : ""}`}
-                aria-current={task.id === selectedId ? "page" : undefined} title={task.title}
-                onContextMenu={(event) => openTaskMenu(event, task)}
-                onClick={() => onSelect(task.id)}>
-                {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={15} />}
-                <span className="task-title">{task.title}</span>
-                <time dateTime={new Date(task.updatedAt).toISOString()}>{taskDate(task.updatedAt)}</time>
-              </button>
+              renamingId === task.id ? (
+                <div key={task.id} className={`task-item is-editing ${taskRowClass(task)}`.trim()}
+                  onContextMenu={(event) => openTaskMenu(event, task)}>
+                  {renderTaskLeading(task)}
+                  {renderTaskTitle(task)}
+                </div>
+              ) : (
+                <button key={task.id} type="button" className={`task-item ${taskRowClass(task)}`.trim()}
+                  aria-current={task.id === selectedId ? "page" : undefined} title={task.title}
+                  onContextMenu={(event) => openTaskMenu(event, task)}
+                  onClick={() => onSelect(task.id)}>
+                  {renderTaskLeading(task)}
+                  {renderTaskTitle(task)}
+                  <time dateTime={new Date(task.updatedAt).toISOString()}>{taskDate(task.updatedAt)}</time>
+                </button>
+              )
             ))}
           </div>
         ) : (

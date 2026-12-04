@@ -5,7 +5,9 @@ import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express, { type ErrorRequestHandler, type Response } from "express";
-import { availableModes, maxPromptLength, modes, type Mode, type StreamEvent, type Turn } from "../shared/protocol";
+import {
+  availableModes, deriveSessionTitle, maxPromptLength, modes, type Mode, type StreamEvent, type Turn,
+} from "../shared/protocol";
 import { runAgent, safeError } from "./agent";
 import { buildContextUsage } from "./context-usage";
 import { openDatabase } from "./database";
@@ -17,6 +19,7 @@ import { discoverExternalMcp, importDiscoveredMcp } from "./mcp-discover";
 import { discoverExternalSkills, importDiscoveredSkills } from "./skills-discover";
 import { migrateProvidersFromDatabase, openProviderStore, providerRoutes, providerRuntime } from "./providers";
 import { createSessionStore } from "./session-store";
+import { generateSessionTitle } from "./session-title";
 import { openThreadStore, publicThread, uuidPattern, type StoredThread } from "./store";
 import {
   readMcpConfig, readProfile, readSkillsConfig, readUiPreferences,
@@ -374,6 +377,124 @@ api.get("/threads/:threadId", async (req, res) => {
   res.json(publicThread(thread));
 });
 
+api.post("/threads/:threadId/update", async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (!workspace) return;
+  const { threadId } = req.params;
+  if (!uuidPattern.test(threadId)) {
+    res.status(400).json({ error: "任务 ID 无效。" });
+    return;
+  }
+  const body = req.body ?? {};
+  const patch: { title?: string; titleSource?: "auto" | "user"; pinned?: boolean; unread?: boolean } = {};
+  if (Object.hasOwn(body, "title")) {
+    if (typeof body.title !== "string") {
+      res.status(400).json({ error: "标题必须是字符串。" });
+      return;
+    }
+    const title = body.title.trim();
+    if (!title || title.length > 200) {
+      res.status(400).json({ error: "标题需为 1–200 个字符。" });
+      return;
+    }
+    patch.title = title;
+  }
+  if (Object.hasOwn(body, "titleSource")) {
+    if (body.titleSource !== "auto" && body.titleSource !== "user") {
+      res.status(400).json({ error: "titleSource 仅支持 auto 或 user。" });
+      return;
+    }
+    if (patch.title === undefined) {
+      res.status(400).json({ error: "设置 titleSource 时必须同时提供 title。" });
+      return;
+    }
+    patch.titleSource = body.titleSource;
+  }
+  if (Object.hasOwn(body, "pinned")) {
+    if (body.pinned !== true && body.pinned !== false) {
+      res.status(400).json({ error: "请指定 pinned 为 true 或 false。" });
+      return;
+    }
+    patch.pinned = body.pinned;
+  }
+  if (Object.hasOwn(body, "unread")) {
+    if (body.unread !== true && body.unread !== false) {
+      res.status(400).json({ error: "请指定 unread 为 true 或 false。" });
+      return;
+    }
+    patch.unread = body.unread;
+  }
+  if (patch.title === undefined && patch.pinned === undefined && patch.unread === undefined) {
+    res.status(400).json({ error: "请至少提供 title、pinned 或 unread 之一。" });
+    return;
+  }
+  console.info(`task_meta.update_started requestId=${requestId} workspaceId=${workspace.id} threadId=${threadId}`);
+  try {
+    const store = await threadStore(workspace);
+    const thread = store.update(threadId, patch);
+    if (!thread) {
+      res.status(404).json({ error: "找不到这项任务。" });
+      return;
+    }
+    console.info(`task_meta.update_finished requestId=${requestId} workspaceId=${workspace.id} threadId=${threadId} elapsedMs=${Date.now() - startedAt}`);
+    res.json({ thread });
+  } catch (error) {
+    console.error(`task_meta.update_failed requestId=${requestId} workspaceId=${workspace.id} threadId=${threadId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+
+/** 根据会话内容自动生成主题标题（优先模型，失败回退启发式）。 */
+api.post("/threads/:threadId/auto-title", async (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (!workspace) return;
+  const { threadId } = req.params;
+  if (!uuidPattern.test(threadId)) {
+    res.status(400).json({ error: "任务 ID 无效。" });
+    return;
+  }
+  console.info(`task_title.auto_rename_started requestId=${requestId} workspaceId=${workspace.id} threadId=${threadId}`);
+  try {
+    const store = await threadStore(workspace);
+    const current = store.get(threadId);
+    if (!current) {
+      res.status(404).json({ error: "找不到这项任务。" });
+      return;
+    }
+    const first = current.turns[0];
+    const prompt = first?.prompt?.trim() ?? "";
+    if (!prompt) {
+      res.status(400).json({ error: "该会话还没有可用内容，无法自动重命名。" });
+      return;
+    }
+    const reply = first.parts
+      .filter((part) => part.kind === "text")
+      .map((part) => part.text)
+      .join("\n");
+    const preferredTurn = [...current.turns].reverse().find((turn) => turn.providerId && turn.model) ?? first;
+    const generated = await generateSessionTitle({
+      providers: providerStore,
+      parts: { prompt, reply },
+      preferred: preferredTurn ? { providerId: preferredTurn.providerId, model: preferredTurn.model } : undefined,
+      signal: AbortSignal.timeout(12_000),
+    });
+    const thread = store.update(threadId, { title: generated.title, titleSource: "auto" });
+    if (!thread) {
+      res.status(404).json({ error: "找不到这项任务。" });
+      return;
+    }
+    console.info(`task_title.auto_rename_finished requestId=${requestId} workspaceId=${workspace.id} threadId=${threadId} source=${generated.source} titleLength=${generated.title.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json({ thread, source: generated.source });
+  } catch (error) {
+    console.error(`task_title.auto_rename_failed requestId=${requestId} workspaceId=${workspace.id} threadId=${threadId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+
 /** 会话上下文用量估算：系统提示 / 工具 / 规则 / Skills / MCP / 会话。 */
 api.get("/context-usage", async (req, res) => {
   const requestId = randomUUID();
@@ -474,15 +595,17 @@ api.post("/threads/:threadId/turns", async (req, res) => {
     id: body.id, prompt, model, mode, providerId, providerName: provider.name,
     startedAt: now, status: "running", parts: [],
   };
-  const firstLine = prompt.split(/\r?\n/, 1)[0];
-  const titleChars = Array.from(firstLine);
   const thread: StoredThread = {
     id: threadId,
     workspaceId: workspace.id,
     agent: "claude",
-    title: previous?.title ?? (titleChars.length > 50 ? `${titleChars.slice(0, 50).join("")}…` : firstLine),
+    title: previous?.title ?? deriveSessionTitle(prompt, 50),
+    titleSource: previous?.titleSource ?? "prompt",
     sdkSessionId: previous?.sdkSessionId,
     archived: false,
+    pinned: Boolean(previous?.pinned),
+    pinnedAt: previous?.pinned ? previous.pinnedAt : undefined,
+    unread: Boolean(previous?.unread),
     updatedAt: now, status: "running", turns: [...(previous?.turns ?? []), turn],
   };
   const controller = new AbortController();
@@ -542,6 +665,29 @@ api.post("/threads/:threadId/turns", async (req, res) => {
       : part);
     thread.updatedAt = Date.now();
     turn.elapsedMs = thread.updatedAt - turn.startedAt;
+    if (turn.status === "complete"
+      && (thread.titleSource ?? "prompt") === "prompt"
+      && thread.turns.length === 1) {
+      const reply = turn.parts
+        .filter((part) => part.kind === "text")
+        .map((part) => part.text)
+        .join("\n");
+      try {
+        const generated = await generateSessionTitle({
+          providers: providerStore,
+          parts: { prompt, reply },
+          preferred: { providerId, model },
+          signal: AbortSignal.timeout(12_000),
+        });
+        thread.title = generated.title;
+        thread.titleSource = "auto";
+        console.info(`task_title.auto_applied ${taskLog} source=${generated.source} titleLength=${thread.title.length}`);
+      } catch (error) {
+        thread.title = deriveSessionTitle(prompt);
+        thread.titleSource = "auto";
+        console.warn(`task_title.auto_fallback ${taskLog} titleLength=${thread.title.length}`, error);
+      }
+    }
     const saveStartedAt = Date.now();
     try {
       thread.status = turn.status;

@@ -27,6 +27,10 @@ export function openDatabase(dataRoot: string) {
       sdk_session_id TEXT,
       turns TEXT NOT NULL,
       archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+      pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+      pinned_at INTEGER,
+      unread INTEGER NOT NULL DEFAULT 0 CHECK (unread IN (0, 1)),
+      title_source TEXT NOT NULL DEFAULT 'prompt' CHECK (title_source IN ('prompt', 'auto', 'user')),
       PRIMARY KEY (workspace, id)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS thread_history ON threads (workspace, archived, updated_at DESC);
@@ -48,6 +52,18 @@ export function openDatabase(dataRoot: string) {
   }
   if (!threadColumns.some(({ name }) => name === "archived")) {
     database.exec("ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))");
+  }
+  if (!threadColumns.some(({ name }) => name === "pinned")) {
+    database.exec("ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1))");
+  }
+  if (!threadColumns.some(({ name }) => name === "pinned_at")) {
+    database.exec("ALTER TABLE threads ADD COLUMN pinned_at INTEGER");
+  }
+  if (!threadColumns.some(({ name }) => name === "unread")) {
+    database.exec("ALTER TABLE threads ADD COLUMN unread INTEGER NOT NULL DEFAULT 0 CHECK (unread IN (0, 1))");
+  }
+  if (!threadColumns.some(({ name }) => name === "title_source")) {
+    database.exec("ALTER TABLE threads ADD COLUMN title_source TEXT NOT NULL DEFAULT 'prompt' CHECK (title_source IN ('prompt', 'auto', 'user'))");
   }
 
   // Codex SDK 已移除：一次性清掉历史 Codex 任务。

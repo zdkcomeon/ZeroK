@@ -182,7 +182,9 @@ function App() {
         onSwitchWorkspace={(id) => switchWorkspace(id, false)}
         onSelect={(id) => { state.select(id); setSearchOpen(false); closeMobileSidebar(); }}
         removeWorkspaces={async (ids) => { await state.removeWorkspaces(ids); }}
-        archiveThreads={async (ids, archived) => { await state.archiveThreads(ids, archived); }} />
+        archiveThreads={async (ids, archived) => { await state.archiveThreads(ids, archived); }}
+        updateThread={async (id, patch) => state.updateThread(id, patch)}
+        autoTitleThread={async (id) => state.autoTitleThread(id)} />
       <main className="main-panel">
         <header className="topbar">
           <div className="breadcrumb">
