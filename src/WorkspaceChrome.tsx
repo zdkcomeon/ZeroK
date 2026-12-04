@@ -211,7 +211,6 @@ export function Sidebar(props: SidebarProps) {
     onSwitchWorkspace, onProviders, onSettings, onProfile, onArchivedChats, removeWorkspaces, tasks, selectedId, onSelect, archiveThreads } = props;
   const [filter, setFilter] = useState("");
   const [expandedWorkspaceId, setExpandedWorkspaceId] = useState<string | null>(null);
-  const [checkedTaskIds, setCheckedTaskIds] = useState<string[]>([]);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -232,13 +231,6 @@ export function Sidebar(props: SidebarProps) {
     if (selectedId && workspace?.id) setExpandedWorkspaceId(workspace.id);
   }, [selectedId, workspace?.id]);
   useEffect(() => {
-    const available = new Set(tasks.map(({ id }) => id));
-    setCheckedTaskIds((current) => current.filter((id) => available.has(id)));
-  }, [tasks]);
-  useEffect(() => {
-    setCheckedTaskIds([]);
-  }, [workspace?.id]);
-  useEffect(() => {
     if (!accountOpen) return;
     const onPointer = (event: MouseEvent) => {
       if (!accountRef.current?.contains(event.target as Node)) setAccountOpen(false);
@@ -256,23 +248,13 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => subscribeProfile(setProfile), []);
   const query = searchOpen ? filter.trim().toLowerCase() : "";
   const matches = query ? tasks.filter((task) => task.title.toLowerCase().includes(query)) : tasks;
-  const allTasksChecked = matches.length > 0 && matches.every((task) => checkedTaskIds.includes(task.id));
 
-  function toggleTaskChecked(id: string) {
-    setCheckedTaskIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
-  }
-
-  function toggleAllTasks() {
-    setCheckedTaskIds(allTasksChecked ? [] : matches.map((task) => task.id));
-  }
-
-  async function applyArchive(archived: boolean, ids = checkedTaskIds) {
+  async function applyArchive(archived: boolean, ids: string[]) {
     if (!ids.length || archiveBusy) return;
     setArchiveBusy(true);
     setActionError("");
     try {
       await archiveThreads(ids, archived);
-      setCheckedTaskIds((current) => current.filter((id) => !ids.includes(id)));
     } catch (failure) {
       setActionError(failure instanceof Error ? failure.message : "无法更新任务归档状态。");
     } finally {
@@ -419,20 +401,6 @@ export function Sidebar(props: SidebarProps) {
                             {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={14} />}
                             <span className="task-title">{task.title}</span>
                           </button>
-                          <button
-                            type="button"
-                            className="project-task-archive"
-                            disabled={archiveBusy || task.status === "running"}
-                            aria-label={`归档 ${task.title}`}
-                            title="归档"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              if (!window.confirm(`确定归档「${task.title}」？归档后可在设置里的已归档聊天中恢复。`)) return;
-                              void applyArchive(true, [task.id]);
-                            }}
-                          >
-                            <Archive size={13} />
-                          </button>
                         </div>
                       )) : <div className="project-tasks-status">还没有任务</div>)}
                   </div>
@@ -446,39 +414,18 @@ export function Sidebar(props: SidebarProps) {
         <div className="task-list-heading">
           <span>任务记录</span>
         </div>
-        {matches.length > 0 && (
-          <div className="task-select-bar">
-            <button type="button" className="text-button" disabled={archiveBusy} onClick={toggleAllTasks}>
-              {allTasksChecked ? "取消全选" : "全选"}
-            </button>
-            <button type="button" className="text-button" disabled={archiveBusy || checkedTaskIds.length === 0}
-              onClick={() => void applyArchive(true)}>
-              <Archive size={13} />归档{checkedTaskIds.length ? ` (${checkedTaskIds.length})` : ""}
-            </button>
-          </div>
-        )}
         {matches.length ? (
           <div className="task-list-items">
-            {matches.map((task) => {
-              const checked = checkedTaskIds.includes(task.id);
-              return (
-                <div key={task.id} className={`task-row${checked ? " is-checked" : ""}`}>
-                  <button type="button" className="task-check" disabled={archiveBusy || task.status === "running"}
-                    aria-label={checked ? `取消选择 ${task.title}` : `选择 ${task.title}`} aria-pressed={checked}
-                    onClick={() => toggleTaskChecked(task.id)}>
-                    {checked ? <SquareCheck size={15} /> : <Square size={15} />}
-                  </button>
-                  <button type="button" className={`task-item${task.id === selectedId ? " is-selected" : ""}`}
-                    aria-current={task.id === selectedId ? "page" : undefined} title={task.title}
-                    onContextMenu={(event) => openTaskMenu(event, task)}
-                    onClick={() => onSelect(task.id)}>
-                    {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={15} />}
-                    <span className="task-title">{task.title}</span>
-                    <time dateTime={new Date(task.updatedAt).toISOString()}>{taskDate(task.updatedAt)}</time>
-                  </button>
-                </div>
-              );
-            })}
+            {matches.map((task) => (
+              <button key={task.id} type="button" className={`task-item${task.id === selectedId ? " is-selected" : ""}`}
+                aria-current={task.id === selectedId ? "page" : undefined} title={task.title}
+                onContextMenu={(event) => openTaskMenu(event, task)}
+                onClick={() => onSelect(task.id)}>
+                {task.status === "running" ? <span className="active-dot" /> : <MessageSquare size={15} />}
+                <span className="task-title">{task.title}</span>
+                <time dateTime={new Date(task.updatedAt).toISOString()}>{taskDate(task.updatedAt)}</time>
+              </button>
+            ))}
           </div>
         ) : (
           <div className="tasks-empty">

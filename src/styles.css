@@ -214,28 +214,6 @@ code, kbd, pre { font-family: var(--mono); }
 .project-task-row.is-selected .project-task-main { color: var(--accent-hover); font-weight: 600; }
 .project-task-main svg { color: var(--quiet); }
 .project-task-row.is-selected .project-task-main svg { color: var(--accent); }
-.project-task-archive {
-  display: grid;
-  place-items: center;
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  margin-right: 2px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--quiet);
-  opacity: 0;
-}
-.project-task-row:hover .project-task-archive,
-.project-task-row:focus-within .project-task-archive,
-.project-task-archive:focus-visible { opacity: 1; }
-.project-task-archive:hover:not(:disabled) { background: var(--surface); color: var(--text); }
-.project-task-archive:disabled { opacity: 0; cursor: default; }
-@media (hover: none) {
-  .project-task-archive { opacity: .7; }
-}
 .project-tasks-status { padding: 6px 7px; color: var(--quiet); font-size: 12px; overflow-wrap: anywhere; }
 .task-search {
   width: 100%;
@@ -257,9 +235,6 @@ code, kbd, pre { font-family: var(--mono); }
   font-weight: 650;
   color: var(--muted);
 }
-.task-list-actions, .task-select-bar { display: flex; align-items: center; gap: 8px; }
-.task-select-bar { padding: 4px 8px 0; }
-.task-select-bar .text-button { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
 .tasks-empty { display: flex; align-items: center; gap: 8px; padding: 12px 8px; color: var(--quiet); font-size: 12px; }
 .task-list-items {
   margin-top: 6px;
@@ -269,21 +244,6 @@ code, kbd, pre { font-family: var(--mono); }
   overscroll-behavior: contain;
   padding: 3px 3px 7px;
 }
-.task-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.task-check {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.task-check:hover:not(:disabled) { background: var(--hover); color: var(--accent); }
-.task-check[aria-pressed="true"] { color: var(--accent); }
 .task-item {
   background: none;
   border: 0;
@@ -291,7 +251,7 @@ code, kbd, pre { font-family: var(--mono); }
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 31px;
   padding: 5px 7px;
