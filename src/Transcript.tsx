@@ -229,9 +229,10 @@ const ProcessTrail = memo(function ProcessTrail({
 interface InteractionCardProps {
   interaction: Interaction;
   respond: (id: string, decision: Decision) => Promise<void>;
+  onAllowSession?: () => void;
 }
 
-function InteractionCard({ interaction, respond }: InteractionCardProps) {
+function InteractionCard({ interaction, respond, onAllowSession }: InteractionCardProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const questions = interaction.kind === "question" ? interaction.questions : [];
@@ -254,6 +255,7 @@ function InteractionCard({ interaction, respond }: InteractionCardProps) {
     setBusy(true);
     setError("");
     try {
+      if (decision.action === "allow-session") onAllowSession?.();
       await respond(interaction.id, decision);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "响应发送失败，请重试。");
@@ -300,7 +302,16 @@ function InteractionCard({ interaction, respond }: InteractionCardProps) {
           {interaction.kind === "approval" ? "拒绝" : "跳过"}
         </button>
         {interaction.kind === "approval" ? (
-          <button type="button" className="primary-button" disabled={busy} onClick={() => void answer({ action: "allow" })}>允许一次</button>
+          <>
+            <button type="button" className="secondary-button" disabled={busy}
+              title="允许本次，并将本轮后续工具改为自动允许"
+              onClick={() => void answer({ action: "allow-session" })}>
+              此后自动允许
+            </button>
+            <button type="button" className="primary-button" disabled={busy} onClick={() => void answer({ action: "allow" })}>
+              允许一次
+            </button>
+          </>
         ) : (
           <button type="button" className="primary-button" disabled={busy || answers.some((value) => !value)}
             onClick={() => void answer({ action: "answer", answers })}>提交答案</button>
@@ -311,12 +322,13 @@ function InteractionCard({ interaction, respond }: InteractionCardProps) {
 }
 
 function TurnBody({
-  turn, running, interactions, respond,
+  turn, running, interactions, respond, onAllowSession,
 }: {
   turn: Turn;
   running: boolean;
   interactions: Interaction[];
   respond: (id: string, decision: Decision) => Promise<void>;
+  onAllowSession?: () => void;
 }) {
   const { process, answer } = splitProcessAndAnswer(groupParts(turn.parts));
   return (
@@ -341,7 +353,7 @@ function TurnBody({
         ? <MarkdownText key={chunk.part.id} text={chunk.part.text} />
         : null)}
       {interactions.map((interaction) => (
-        <InteractionCard key={interaction.id} interaction={interaction} respond={respond} />
+        <InteractionCard key={interaction.id} interaction={interaction} respond={respond} onAllowSession={onAllowSession} />
       ))}
       {running && interactions.length === 0 && (
         <div className="working" role="status">
@@ -359,9 +371,10 @@ interface TranscriptProps {
   thread: Thread;
   active: ActiveTurn | null;
   respond: (turnId: string, id: string, decision: Decision) => Promise<void>;
+  onAllowSession?: () => void;
 }
 
-export function Transcript({ thread, active, respond }: TranscriptProps) {
+export function Transcript({ thread, active, respond, onAllowSession }: TranscriptProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   useLayoutEffect(() => {
@@ -390,6 +403,7 @@ export function Transcript({ thread, active, respond }: TranscriptProps) {
                   running={running}
                   interactions={interactions}
                   respond={(id, decision) => respond(turn.id, id, decision)}
+                  onAllowSession={onAllowSession}
                 />
               </div>
             </section>

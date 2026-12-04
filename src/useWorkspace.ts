@@ -239,6 +239,9 @@ export function useWorkspace() {
           case "interaction-end":
             setActive((run) => run && { ...run, interactions: run.interactions.filter(({ id }) => id !== event.id) });
             break;
+          case "permission-mode":
+            // Composer preference is updated by the approval card; keep stream resilient.
+            break;
           case "finish": {
             finished = true;
             saveView(event.thread);
@@ -382,6 +385,9 @@ export function useWorkspace() {
     },
     async respond(turnId: string, id: string, decision: Decision) {
       await post(`/turns/${turnId}/interactions/${id}`, decision);
+    },
+    async setPermissionMode(turnId: string, mode: "review" | "auto" | "read") {
+      await post(`/turns/${turnId}/permission-mode`, { mode });
     },
     refresh: () => setRevision((value) => value + 1),
     dismissNotice: () => setNotice(null),

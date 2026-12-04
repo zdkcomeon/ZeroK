@@ -1,10 +1,12 @@
 import {
-  defaultPreferences, isFontFamily, isFontSize, isTheme, normalizePreferences,
+  defaultPreferences, defaultSidebarWidth, isFontFamily, isFontSize, isTheme, maxSidebarWidth,
+  minSidebarWidth, normalizePreferences, normalizeSidebarWidth,
   type AppPreferences, type FontFamily, type FontSize, type Theme,
 } from "../shared/preferences";
 import { get, post } from "./api";
 
 export type { AppPreferences, FontFamily, FontSize, Theme };
+export { defaultSidebarWidth, maxSidebarWidth, minSidebarWidth, normalizeSidebarWidth };
 
 export const preferencesStorageKey = "zerok.preferences";
 /** @deprecated kept for migrating older installs */
@@ -71,6 +73,7 @@ export function applyPreferences(preferences: AppPreferences = readPreferences()
   document.documentElement.dataset.fontFamily = preferences.fontFamily;
   document.documentElement.dataset.fontSize = preferences.fontSize;
   document.documentElement.style.setProperty("--ui-font", fontStacks[preferences.fontFamily]);
+  document.documentElement.style.setProperty("--sidebar-width", `${normalizeSidebarWidth(preferences.sidebarWidth)}px`);
 }
 
 export function updatePreferences(patch: Partial<AppPreferences>): AppPreferences {

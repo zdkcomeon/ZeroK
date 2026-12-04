@@ -10,7 +10,7 @@
 
 | 位置 | 用途 |
 |------|------|
-| `.zerok/config.toml` | 非密钥配置：模型提供商列表、`[ui]` 外观偏好（主题、字体、字号）等 |
+| `.zerok/config.toml` | 非密钥配置：模型提供商列表、`[ui]` 外观偏好（主题、字体、字号、侧栏宽度）、`[permissions]` 工具白名单/黑名单等 |
 | `.zerok/profile.json` | 用户资料：昵称、自定义头像（data URL），文件权限 `0600` |
 | `.zerok/auth.json` | 密钥：提供商 API Key 等，文件权限 `0600`，禁止写入 `config.toml` |
 | `.zerok/mcp.json` | MCP 服务器列表（名称、传输方式、命令/URL、启用状态），文件权限 `0600` |
@@ -40,6 +40,7 @@
 - 用户资料类型：`shared/profile.ts`
 - MCP / Skills 类型：`shared/extensions.ts`
 - 偏好 API：`GET/PUT /api/preferences`
+- 工具权限名单：`GET/PUT /api/permissions`（`allowlist` / `denylist`，写入 `config.toml` 的 `[permissions]`）
 - 资料 API：`GET/PUT /api/profile`
 - MCP API：`GET/PUT /api/mcp`；扫描其他工具 `GET /api/mcp/discover`；一键同步 `POST /api/mcp/import`
 - Skills API：`GET/PUT /api/skills`；扫描其他工具 `GET /api/skills/discover`；一键同步 `POST /api/skills/import`

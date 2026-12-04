@@ -1,17 +1,18 @@
 export const modes = {
   review: "需要审批",
+  auto: "自动允许",
   read: "只读模式",
   /** 旧 Codex 任务可能仍存此值；新任务不再提供。 */
   write: "允许工作区写入",
 };
 export const maxPromptLength = 32_000;
 
-/** 可选工具权限；新任务仅使用 review / read。 */
+/** 可选工具权限；新任务使用 review / auto / read。 */
 export type Mode = keyof typeof modes;
 export type TurnStatus = "running" | "complete" | "stopped" | "error";
 
 /** Claude Agent SDK 可用的工具权限。 */
-export const availableModes = ["review", "read"] as const satisfies readonly Mode[];
+export const availableModes = ["review", "auto", "read"] as const satisfies readonly Mode[];
 
 /** 已登记的本机项目工作区。 */
 export interface Workspace {
@@ -168,7 +169,7 @@ export interface CreateTurnRequest {
   providerId: string;
   /** `model` 是提供商支持的模型 ID。 */
   model: string;
-  /** `mode` 必填，可取 review 或 read。 */
+  /** `mode` 必填，可取 review、auto 或 read。 */
   mode: Mode;
 }
 
@@ -238,7 +239,7 @@ export type Interaction =
   | { kind: "question"; id: string; questions: Question[] };
 
 export type Decision =
-  | { action: "allow" | "deny" }
+  | { action: "allow" | "deny" | "allow-session" }
   | { action: "answer"; answers: string[] };
 
 export type PartUpdate =
@@ -249,6 +250,7 @@ export type StreamEvent =
   | { type: "start" | "finish"; thread: Thread }
   | { type: "interaction"; interaction: Interaction }
   | { type: "interaction-end"; id: string }
+  | { type: "permission-mode"; mode: Extract<Mode, "review" | "auto" | "read"> }
   | { type: "ping" }
   | PartUpdate;
 

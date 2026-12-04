@@ -1,10 +1,14 @@
 import {
   Archive, Blocks, Cable, Camera, LoaderCircle, MoreHorizontal, Palette, Puzzle, Search,
-  SlidersHorizontal, UserRound, X,
+  ShieldCheck, SlidersHorizontal, UserRound, X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  defaultPermissionRules, normalizePermissionRules, type PermissionRules,
+} from "../shared/permissions";
 import { type ThreadSummary, type Workspace } from "../shared/protocol";
 import type { ProviderInput, ProviderProfile } from "../shared/providers";
+import { get, post } from "./api";
 import { McpSettingsSection, SkillsSettingsSection } from "./ExtensionsSettings";
 import { ProvidersSettingsSection } from "./ProviderSettings";
 import {
@@ -16,7 +20,7 @@ import {
   updatePreferences, type AppPreferences, type FontFamily, type FontSize, type Theme,
 } from "./theme";
 
-export type SettingsSection = "profile" | "general" | "appearance" | "archived" | "providers" | "mcp" | "skills";
+export type SettingsSection = "profile" | "general" | "appearance" | "permissions" | "archived" | "providers" | "mcp" | "skills";
 
 interface NavItem {
   id: SettingsSection;
@@ -29,11 +33,20 @@ const navItems: NavItem[] = [
   { id: "profile", label: "我的信息", icon: UserRound, group: "账户" },
   { id: "general", label: "常规", icon: SlidersHorizontal, group: "应用" },
   { id: "appearance", label: "外观", icon: Palette, group: "应用" },
+  { id: "permissions", label: "工具权限", icon: ShieldCheck, group: "应用" },
   { id: "archived", label: "已归档的聊天", icon: Archive, group: "数据与隐私" },
   { id: "providers", label: "模型提供商", icon: Cable, group: "集成" },
   { id: "mcp", label: "MCP", icon: Puzzle, group: "集成" },
   { id: "skills", label: "技能", icon: Blocks, group: "集成" },
 ];
+
+function patternsToText(patterns: string[]) {
+  return patterns.join("\n");
+}
+
+function textToPatterns(value: string) {
+  return value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
 
 interface Props {
   open: boolean;
@@ -95,6 +108,16 @@ export function SettingsPanel({
   const [archiveError, setArchiveError] = useState("");
   const [busyIds, setBusyIds] = useState<string[]>([]);
   const [groupMenuId, setGroupMenuId] = useState<string | null>(null);
+  const [permissionRules, setPermissionRules] = useState<PermissionRules>(() => ({
+    ...defaultPermissionRules,
+    allowlist: [],
+    denylist: [],
+  }));
+  const [allowlistDraft, setAllowlistDraft] = useState("");
+  const [denylistDraft, setDenylistDraft] = useState("");
+  const [permissionsBusy, setPermissionsBusy] = useState(false);
+  const [permissionsError, setPermissionsError] = useState("");
+  const [permissionsNotice, setPermissionsNotice] = useState("");
   const avatarInput = useRef<HTMLInputElement>(null);
   const listArchivedRef = useRef(listArchived);
   listArchivedRef.current = listArchived;
@@ -112,7 +135,51 @@ export function SettingsPanel({
     setArchiveQuery("");
     setProjectFilter("all");
     setGroupMenuId(null);
+    setPermissionsError("");
+    setPermissionsNotice("");
   }, [open, initialSection]);
+
+  useEffect(() => {
+    if (!open || section !== "permissions") return;
+    let cancelled = false;
+    setPermissionsBusy(true);
+    setPermissionsError("");
+    void get<PermissionRules>("/permissions").then((rules) => {
+      if (cancelled) return;
+      const normalized = normalizePermissionRules(rules);
+      setPermissionRules(normalized);
+      setAllowlistDraft(patternsToText(normalized.allowlist));
+      setDenylistDraft(patternsToText(normalized.denylist));
+    }).catch((failure) => {
+      if (cancelled) return;
+      setPermissionsError(failure instanceof Error ? failure.message : "无法加载权限规则。");
+    }).finally(() => {
+      if (!cancelled) setPermissionsBusy(false);
+    });
+    return () => { cancelled = true; };
+  }, [open, section]);
+
+  async function savePermissionRules() {
+    setPermissionsBusy(true);
+    setPermissionsError("");
+    setPermissionsNotice("");
+    try {
+      const next = normalizePermissionRules({
+        allowlist: textToPatterns(allowlistDraft),
+        denylist: textToPatterns(denylistDraft),
+      });
+      const response = await post("/permissions", next, "PUT");
+      const saved = normalizePermissionRules(await response.json());
+      setPermissionRules(saved);
+      setAllowlistDraft(patternsToText(saved.allowlist));
+      setDenylistDraft(patternsToText(saved.denylist));
+      setPermissionsNotice("权限规则已保存。");
+    } catch (failure) {
+      setPermissionsError(failure instanceof Error ? failure.message : "无法保存权限规则。");
+    } finally {
+      setPermissionsBusy(false);
+    }
+  }
 
   useEffect(() => subscribeProfile((next) => {
     setProfile(next);
@@ -317,6 +384,7 @@ export function SettingsPanel({
             {section === "profile" && "自定义昵称和头像，显示在侧栏「我的」里。"}
             {section === "appearance" && "调整主题与文字显示。"}
             {section === "general" && "通用应用偏好。"}
+            {section === "permissions" && "配置工具审批级别相关的命令白名单与黑名单。"}
             {section === "archived" && "查找已归档的聊天，并恢复你想继续使用的聊天。"}
             {section === "providers" && "管理 Claude Agent 使用的模型提供商。"}
             {section === "mcp" && "配置本地或远程 MCP 服务器，供 Claude Agent 调用。"}
@@ -468,6 +536,49 @@ export function SettingsPanel({
                 description="更多通用选项会陆续收进这一页。"
                 control={<span className="settings-static">即将支持</span>}
               />
+            </div>
+          </section>
+        )}
+
+        {section === "permissions" && (
+          <section className="settings-block">
+            <h3>命令名单</h3>
+            <p className="settings-help">
+              白名单命中后跳过审批；黑名单命中后直接拒绝。支持 `*` 通配，例如 `git *`、`rg *`，也可写工具名 `Bash` / `Edit` / `Write`。
+              当前共 {permissionRules.allowlist.length} 条白名单、{permissionRules.denylist.length} 条黑名单。
+            </p>
+            {permissionsError && <p className="archived-error" role="alert">{permissionsError}</p>}
+            {permissionsNotice && <p className="settings-notice" role="status">{permissionsNotice}</p>}
+            <div className="permission-lists">
+              <label className="permission-list">
+                <strong>白名单</strong>
+                <span>每行一条；匹配后无需审批。</span>
+                <textarea
+                  aria-label="权限白名单"
+                  value={allowlistDraft}
+                  disabled={permissionsBusy}
+                  rows={8}
+                  placeholder={"git *\nrg *\nls *"}
+                  onChange={(event) => setAllowlistDraft(event.target.value)}
+                />
+              </label>
+              <label className="permission-list">
+                <strong>黑名单</strong>
+                <span>每行一条；匹配后直接拒绝。</span>
+                <textarea
+                  aria-label="权限黑名单"
+                  value={denylistDraft}
+                  disabled={permissionsBusy}
+                  rows={8}
+                  placeholder={"rm -rf *\nsudo *"}
+                  onChange={(event) => setDenylistDraft(event.target.value)}
+                />
+              </label>
+            </div>
+            <div className="permission-actions">
+              <button type="button" className="primary-button" disabled={permissionsBusy} onClick={() => void savePermissionRules()}>
+                {permissionsBusy ? "保存中…" : "保存权限规则"}
+              </button>
             </div>
           </section>
         )}

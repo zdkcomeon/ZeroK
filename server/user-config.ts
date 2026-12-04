@@ -2,8 +2,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import {
-  defaultPreferences, isFontFamily, isFontSize, isTheme, type AppPreferences,
+  defaultPreferences, normalizePreferences, type AppPreferences,
 } from "../shared/preferences";
+import {
+  defaultPermissionRules, normalizePermissionRules, type PermissionRules,
+} from "../shared/permissions";
 import {
   defaultMcpConfig, defaultSkillsConfig, normalizeMcpConfig, normalizeSkillsConfig,
   type McpConfigFile, type SkillsConfigFile,
@@ -23,6 +26,7 @@ export interface ConfigProvider {
 export interface ZeroKConfig {
   providers: ConfigProvider[];
   ui: AppPreferences;
+  permissions: PermissionRules;
 }
 
 export interface ZeroKAuth {
@@ -75,19 +79,19 @@ function isProviderAuth(value: unknown): value is ProviderAuth {
 function normalizeUi(value: unknown): AppPreferences {
   if (!value || typeof value !== "object") return { ...defaultPreferences };
   const row = value as Record<string, unknown>;
-  const theme = row.theme;
-  const fontFamily = row.font_family ?? row.fontFamily;
-  const fontSize = row.font_size ?? row.fontSize;
-  return {
-    theme: isTheme(theme) ? theme : defaultPreferences.theme,
-    fontFamily: isFontFamily(fontFamily) ? fontFamily : defaultPreferences.fontFamily,
-    fontSize: isFontSize(fontSize) ? fontSize : defaultPreferences.fontSize,
-  };
+  return normalizePreferences({
+    theme: row.theme,
+    fontFamily: row.font_family ?? row.fontFamily,
+    fontSize: row.font_size ?? row.fontSize,
+    sidebarWidth: row.sidebar_width ?? row.sidebarWidth,
+  });
 }
 
 function normalizeConfig(value: unknown): ZeroKConfig {
-  if (!value || typeof value !== "object") return { providers: [], ui: { ...defaultPreferences } };
-  const object = value as { providers?: unknown; ui?: unknown };
+  if (!value || typeof value !== "object") {
+    return { providers: [], ui: { ...defaultPreferences }, permissions: { ...defaultPermissionRules, allowlist: [], denylist: [] } };
+  }
+  const object = value as { providers?: unknown; ui?: unknown; permissions?: unknown };
   const raw = object.providers;
   const providers: ConfigProvider[] = [];
   if (Array.isArray(raw)) {
@@ -105,7 +109,11 @@ function normalizeConfig(value: unknown): ZeroKConfig {
       providers.push({ id, name, base_url: baseUrl, auth, models });
     }
   }
-  return { providers, ui: normalizeUi(object.ui) };
+  return {
+    providers,
+    ui: normalizeUi(object.ui),
+    permissions: normalizePermissionRules(object.permissions),
+  };
 }
 
 function normalizeAuth(value: unknown): ZeroKAuth {
@@ -121,7 +129,9 @@ function normalizeAuth(value: unknown): ZeroKAuth {
 
 export function readConfig(dataRoot: string): ZeroKConfig {
   const path = configPath(dataRoot);
-  if (!existsSync(path)) return { providers: [], ui: { ...defaultPreferences } };
+  if (!existsSync(path)) {
+    return { providers: [], ui: { ...defaultPreferences }, permissions: { ...defaultPermissionRules, allowlist: [], denylist: [] } };
+  }
   try {
     return normalizeConfig(parse(readFileSync(path, "utf8")));
   } catch (error) {
@@ -137,6 +147,11 @@ export function writeConfig(dataRoot: string, config: ZeroKConfig) {
       theme: config.ui.theme,
       font_family: config.ui.fontFamily,
       font_size: config.ui.fontSize,
+      sidebar_width: config.ui.sidebarWidth,
+    },
+    permissions: {
+      allowlist: config.permissions.allowlist,
+      denylist: config.permissions.denylist,
     },
     providers: config.providers.map((provider) => ({
       id: provider.id,
@@ -156,6 +171,15 @@ export function readUiPreferences(dataRoot: string): AppPreferences {
 export function writeUiPreferences(dataRoot: string, preferences: AppPreferences) {
   const current = readConfig(dataRoot);
   writeConfig(dataRoot, { ...current, ui: preferences });
+}
+
+export function readPermissionRules(dataRoot: string): PermissionRules {
+  return readConfig(dataRoot).permissions;
+}
+
+export function writePermissionRules(dataRoot: string, permissions: PermissionRules) {
+  const current = readConfig(dataRoot);
+  writeConfig(dataRoot, { ...current, permissions: normalizePermissionRules(permissions) });
 }
 
 export function readProfile(dataRoot: string): UserProfile {
@@ -224,6 +248,6 @@ export function writeAuth(dataRoot: string, auth: ZeroKAuth) {
 
 export function saveProviderFiles(dataRoot: string, providers: ConfigProvider[], keys: Record<string, string>) {
   const current = readConfig(dataRoot);
-  writeConfig(dataRoot, { providers, ui: current.ui });
+  writeConfig(dataRoot, { providers, ui: current.ui, permissions: current.permissions });
   writeAuth(dataRoot, { provider_keys: keys });
 }

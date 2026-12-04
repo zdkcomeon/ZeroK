@@ -1,0 +1,89 @@
+/** 工具审批规则：白名单跳过审批，黑名单直接拒绝。 */
+export interface PermissionRules {
+  /** 白名单模式，每行一条；匹配成功则无需审批。 */
+  allowlist: string[];
+  /** 黑名单模式，每行一条；匹配成功则直接拒绝。 */
+  denylist: string[];
+}
+
+export const defaultPermissionRules: PermissionRules = {
+  allowlist: [],
+  denylist: [],
+};
+
+const maxPatterns = 200;
+const maxPatternLength = 200;
+
+function normalizePatternList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const patterns: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const pattern = item.trim();
+    if (!pattern || pattern.length > maxPatternLength || seen.has(pattern)) continue;
+    seen.add(pattern);
+    patterns.push(pattern);
+    if (patterns.length >= maxPatterns) break;
+  }
+  return patterns;
+}
+
+export function normalizePermissionRules(value: unknown): PermissionRules {
+  if (!value || typeof value !== "object") return { ...defaultPermissionRules, allowlist: [], denylist: [] };
+  const row = value as Record<string, unknown>;
+  return {
+    allowlist: normalizePatternList(row.allowlist),
+    denylist: normalizePatternList(row.denylist),
+  };
+}
+
+/** 简单通配：`*` 匹配任意长度；大小写不敏感。 */
+export function matchPermissionPattern(pattern: string, text: string): boolean {
+  const needle = pattern.trim();
+  const haystack = text.trim();
+  if (!needle || !haystack) return false;
+  if (needle === "*") return true;
+  const escaped = needle.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp(`^${escaped}$`, "iu").test(haystack);
+}
+
+function bashCommand(input: Record<string, unknown>): string {
+  return typeof input.command === "string" ? input.command : "";
+}
+
+function pathTarget(input: Record<string, unknown>): string {
+  if (typeof input.file_path === "string") return input.file_path;
+  if (typeof input.path === "string") return input.path;
+  return "";
+}
+
+function subjectsForTool(name: string, input: Record<string, unknown>): string[] {
+  const subjects = [name];
+  if (name === "Bash") {
+    const command = bashCommand(input);
+    if (command) subjects.push(command);
+  } else if (name === "Edit" || name === "Write") {
+    const path = pathTarget(input);
+    if (path) subjects.push(path, `${name} ${path}`);
+  }
+  return subjects;
+}
+
+export type PermissionVerdict = "allow" | "deny" | "ask";
+
+/** 先黑名单后白名单；都未命中则交给会话审批级别。 */
+export function evaluateToolPermission(
+  rules: PermissionRules,
+  name: string,
+  input: Record<string, unknown>,
+): PermissionVerdict {
+  const subjects = subjectsForTool(name, input);
+  for (const pattern of rules.denylist) {
+    if (subjects.some((subject) => matchPermissionPattern(pattern, subject))) return "deny";
+  }
+  for (const pattern of rules.allowlist) {
+    if (subjects.some((subject) => matchPermissionPattern(pattern, subject))) return "allow";
+  }
+  return "ask";
+}

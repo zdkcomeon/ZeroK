@@ -1,73 +1,129 @@
-# ZeroK · Agent 工作台
+# ZeroK
 
-ZeroK 是支持多个项目目录的本地编码工作台，可在浏览器或 macOS Electron 应用中使用。任务由 Claude Agent SDK 执行。
+<img src="public/icon.png" alt="ZeroK 应用图标" width="88" align="right">
 
-## 本地运行
+ZeroK 是一个本地编码 Agent 工作台。把常用的项目目录加进来，在浏览器或 macOS 应用里切换项目、继续任务，并随时查看 Agent 读了哪些文件、改了什么、执行了哪些命令。
 
-需要 Node.js 22.13+（使用 `node:sqlite`）和 Bun。
+![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-339933)
+![Bun](https://img.shields.io/badge/Package%20manager-Bun-fbf0df)
+![Browser and macOS](https://img.shields.io/badge/Platform-Browser%20%7C%20macOS-2675d8)
+![Claude Agent SDK](https://img.shields.io/badge/Runtime-Claude%20Agent%20SDK-d97757)
 
-### 浏览器
-
-```bash
+```sh
+git clone https://github.com/zdkcomeon/ZeroK.git
+cd ZeroK
 bun install --frozen-lockfile
 bun run dev
 ```
 
-打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)。
+打开 [http://127.0.0.1:5173](http://127.0.0.1:5173)，到 `设置 → 模型提供商` 添加模型，然后新建任务。在 macOS 上也可以运行 `bun run dev:app` 打开桌面窗口。
 
-### macOS 应用（开发）
+**为什么做 ZeroK？** 在多个项目里用 Agent 时，切完目录还得找上次的对话，想确认 Agent 做了什么又得翻终端。ZeroK 按项目保存任务记录，把回复、工具调用和审批放在同一条对话里。
 
-```bash
-bun install --frozen-lockfile
-bun run dev:app
-```
+## 目录
 
-Electron 会自动拉起本地服务并打开窗口。日常调试用这条命令即可，不必每次打包 `.app`。
+- [功能](#功能)
+- [环境要求](#环境要求)
+- [使用](#使用)
+- [本地数据与权限](#本地数据与权限)
+- [开发与打包](#开发与打包)
+- [English](#english)
 
-API 密钥在应用「设置 → 模型提供商」中配置，会写入本机 `.zerok/auth.json`，不再通过 `.env` 的 `ANTHROPIC_API_KEY` 读取。浏览器模式下默认工作区是 ZeroK 项目目录；桌面端默认是用户主目录，也可通过 `AGENT_WORKSPACE` 指定。
+## 功能
 
-## Claude 模型提供商
+- **多项目工作区**。添加本机目录，在侧栏切换项目。任务记录按项目显示，继续任务时仍从该项目目录运行。
+- **任务记录**。按标题搜索当前工作区的任务，也可以重命名、置顶、归档或标记为未读。
+- **模型提供商**。使用内置预设或填写自己的 Anthropic Messages API 地址，在输入框下方切换提供商和模型。
+- **执行过程**。实时查看回复，展开工具的输入和输出，回应 Agent 的提问或审批请求，也可以停止当前轮次。输入框旁可以查看估算的上下文用量。
+- **MCP 与技能**。手动添加或从其他本机工具导入 MCP 配置和技能，按需启用。
+- **外观与个人资料**。在设置中调整主题、字体、字号和侧栏宽度，也可以设置昵称和头像。
 
-1. 打开「设置 → 模型提供商」→「添加提供商」。可选 Anthropic、DeepSeek、智谱 GLM、MiniMax、OpenRouter、Ollama 预设，也可输入自己的 Base URL、认证方式和模型 ID（每行一个）。
-2. 保存后，从输入框底部选择提供商和模型。下一轮会沿用当前任务的上下文，并发往新选的提供商。
+## 环境要求
 
-Base URL 必须提供 Anthropic Messages API。仅提供 OpenAI Chat Completions 格式的接口，需要通过 Anthropic 兼容网关接入。使用文件和终端工具时请选择支持工具调用的模型。
+| 环境 | 要求 |
+| --- | --- |
+| 浏览器 | Node.js 22.13+ 和 Bun。服务默认监听 `127.0.0.1:5173`。 |
+| macOS 桌面开发 | Node.js 22.13+ 和 Bun。Electron 会自动启动本地服务并分配端口。 |
+| macOS 打包版 | 系统 `PATH` 中需有 Node.js 22.13+，应用使用它运行本地服务。 |
 
 ## 使用
 
-- **添加和切换项目：** 打开「工作区」，选择本机项目文件夹并添加。桌面端会使用系统文件夹对话框；浏览器端使用应用内目录浏览。添加后可以在左侧直接切换项目，无需重启。各项目的任务记录独立显示，续聊仍在原项目目录中执行。
-- **开始任务：** 点击「新建任务」，选择提供商与模型，输入问题或选用页面上的任务模板。`Enter` 发送，`Shift+Enter` 换行。
-- **继续任务：** 从左侧任务记录选择会话。`Cmd/Ctrl+K` 搜索任务，`Alt+N` 新建任务。
-- **选择权限：** 「需要审批」会在编辑、写入文件或执行终端命令前请求确认，「只读模式」提供只读工具。运行中可展开工具输入和输出，也可停止当前轮次。
+### 配置模型
 
-## 数据
+1. 打开 `设置 → 模型提供商 → 添加提供商`。可以选 Anthropic、DeepSeek、智谱 GLM、MiniMax、OpenRouter、Ollama 预设，也可以手动填写 Base URL、认证方式和模型 ID，每行一个模型 ID。
+2. 保存后，在任务输入框下方选择提供商和模型。可以在同一个任务里继续对话，并在下一轮切换模型。
 
-配置与密钥用文件，会话历史用 SQLite。
+Base URL 需要支持 Anthropic Messages API。只有 OpenAI Chat Completions 接口时，可以通过兼容网关接入。要让 Agent 使用文件和终端工具，请选择支持工具调用的模型。
+
+### 添加项目和开始任务
+
+1. 在 `工作区` 中选择项目文件夹并添加。macOS 桌面端会打开系统文件夹选择窗口，浏览器端会打开应用内的目录浏览器。
+2. 点击 `新建任务`，输入要求后按 `Enter` 发送。`Shift+Enter` 可以换行。
+3. 从侧栏打开旧任务即可继续。`Cmd/Ctrl+K` 搜索任务，`Alt+N` 新建任务。
+
+浏览器模式的初始工作区是 ZeroK 项目目录，macOS 桌面端的初始工作区是用户主目录。也可以在启动时用 `AGENT_WORKSPACE` 指定初始目录。
+
+### 导入 MCP 和技能
+
+| 设置入口 | 导入来源 | 导入后的操作 |
+| --- | --- | --- |
+| `设置 → MCP` | Cursor、Claude Desktop、Claude Code、VS Code、Copilot、Windsurf | 编辑连接配置，启用或停用服务。支持 stdio、SSE 和 Streamable HTTP。 |
+| `设置 → 技能` | Claude Code、Cursor、Agents、Codex、Cherry Studio | 启用全部、仅启用所选技能，或停用全部技能。 |
+
+在对应页面点击 `扫描其他工具`，勾选要导入的项目，再点击 `一键同步`。
+
+## 本地数据与权限
+
+### 数据存放位置
+
+- 浏览器模式默认写入项目根目录下的 `.zerok/`。启动时设置 `ZEROK_DATA_DIR` 可以指定其父目录。
+- macOS 桌面端默认写入 `~/Library/Application Support/ZeroK/data/.zerok/`。
 
 | 文件 | 内容 |
-|------|------|
-| `.zerok/config.toml` | 模型提供商等非密钥配置 |
-| `.zerok/auth.json` | 提供商 API 密钥（权限 `0600`） |
-| `.zerok/zerok.sqlite` | 工作区、任务记录、Claude SDK transcript |
+| --- | --- |
+| `config.toml` | 模型提供商、外观设置和工具权限规则 |
+| `auth.json` | 模型提供商的 API 密钥，文件权限为 `0600` |
+| `profile.json` | 昵称和自定义头像 |
+| `mcp.json` | MCP 服务配置 |
+| `skills.json` | 技能列表和启用方式 |
+| `zerok.sqlite` | 工作区、任务记录和 Claude Agent SDK 会话历史 |
 
-- 浏览器 / `bun run dev`：写在项目旁的 `.zerok/`。
-- 桌面端：写在 `~/Library/Application Support/ZeroK/data/.zerok/`。
+模型密钥通过 `设置 → 模型提供商` 保存，查询接口只返回密钥是否已配置。旧版 SQLite 中的提供商配置和旧版 JSON 任务记录会自动迁移。
 
-旧版 SQLite 里的提供商配置会在启动时自动迁移到 `config.toml` 与 `auth.json`。Claude Agent SDK 执行时的工作副本放在临时目录。旧版 JSON 任务记录会自动导入。查询接口不会返回 API 密钥。
+### 工具权限
 
-服务只监听 `127.0.0.1`，一次运行一个任务。批准的终端命令以启动服务的用户身份执行。桌面端退出应用时会一并停止本地服务。
+| 模式 | Agent 对文件和终端的操作 |
+| --- | --- |
+| `需要审批` | 编辑、写入文件或执行命令前请求确认，命中白名单的操作直接放行。 |
+| `自动允许` | 编辑、写入文件和执行命令时跳过逐次审批，仍受黑名单约束。 |
+| `只读模式` | 可读取和搜索文件，禁止编辑、写入文件和执行终端命令。 |
 
-## 构建
+通过 `设置 → 工具权限` 管理文件写入和终端命令的白名单、黑名单，黑名单优先。启用的 MCP 工具有各自的能力，调用时不经过上表的文件与终端审批。
 
-```bash
-bun run check
-bun run build
-bun run start        # 浏览器生产模式
-bun run start:app    # Electron 加载 dist
-bun run pack         # 生成本地 .app 目录（release/）
-bun run dist         # 生成 macOS 安装包
+服务只监听本机地址，同一时间运行一个任务。终端命令以启动服务的本机用户身份执行。退出桌面应用时，本地服务随之停止。
+
+## 开发与打包
+
+```sh
+bun run check        # TypeScript 类型检查
+bun run build        # 类型检查并构建前端到 dist/
+bun run start        # 构建后启动浏览器生产模式
+bun run start:app    # 构建后用 Electron 加载前端产物
+bun run pack         # 打包 macOS .app 目录到 release/
+bun run dist         # 生成 macOS .dmg 安装包到 release/
 ```
 
-打包后的应用仍会调用本机 Node.js 22.13+（通过 `tsx`）来运行本地服务。`node:sqlite` 不能用 Bun 运行时执行。
+桌面开发使用 `bun run dev:app`。如果安装依赖后缺少 Electron 二进制文件，运行 `bun run postinstall` 补装。
 
-如果 `bun install` 后 Electron 二进制不完整，可再执行一次 `bun run postinstall`。
+| 目录 | 用途 |
+| --- | --- |
+| [`src/`](src/) | React 界面、任务列表和设置页 |
+| [`server/`](server/) | 本地 HTTP 服务、Agent 运行和数据持久化 |
+| [`shared/`](shared/) | 前后端共用类型、配置和工具权限规则 |
+| [`electron/`](electron/) | macOS 窗口、本地服务启动和系统目录选择器 |
+
+## English
+
+ZeroK is a local coding agent workspace for the browser and macOS. Add project folders, resume tasks in their original workspace, and inspect tool calls as the agent works. It uses the Claude Agent SDK with Anthropic Messages-compatible providers and supports MCP and skills.
+
+With Node.js 22.13+ and Bun installed, run `bun install --frozen-lockfile` and `bun run dev` from the checkout, then open [http://127.0.0.1:5173](http://127.0.0.1:5173). On macOS, run `bun run dev:app` to open the desktop window. Add a provider in Settings before starting a task.

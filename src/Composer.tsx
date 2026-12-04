@@ -107,7 +107,7 @@ export function Composer(props: Props) {
           </label>
           <label className="select-control">
             <ShieldCheck size={15} />
-            <select aria-label="工具权限" value={mode} disabled={running} onChange={(event) => setMode(event.target.value as Mode)}>
+            <select aria-label="工具权限" value={mode} onChange={(event) => setMode(event.target.value as Mode)}>
               {availableModes.map((id) => <option key={id} value={id}>{modes[id]}</option>)}
             </select>
             <ChevronDown size={13} className="select-chevron" />

@@ -13,6 +13,7 @@ import { buildContextUsage } from "./context-usage";
 import { openDatabase } from "./database";
 import { createInteractions, readDecision } from "./interactions";
 import { normalizeMcpConfig, normalizeSkillsConfig } from "../shared/extensions";
+import { normalizePermissionRules } from "../shared/permissions";
 import { normalizePreferences } from "../shared/preferences";
 import { normalizeProfile } from "../shared/profile";
 import { discoverExternalMcp, importDiscoveredMcp } from "./mcp-discover";
@@ -22,8 +23,8 @@ import { createSessionStore } from "./session-store";
 import { generateSessionTitle } from "./session-title";
 import { openThreadStore, publicThread, uuidPattern, type StoredThread } from "./store";
 import {
-  readMcpConfig, readProfile, readSkillsConfig, readUiPreferences,
-  writeMcpConfig, writeProfile, writeSkillsConfig, writeUiPreferences,
+  readMcpConfig, readPermissionRules, readProfile, readSkillsConfig, readUiPreferences,
+  writeMcpConfig, writePermissionRules, writeProfile, writeSkillsConfig, writeUiPreferences,
 } from "./user-config";
 import { browseDirectories, describeWorkspace, openWorkspaceStore, workspaceDirectory, workspacePath } from "./workspaces";
 
@@ -114,10 +115,28 @@ api.put("/preferences", (req, res) => {
   try {
     const preferences = normalizePreferences(req.body);
     writeUiPreferences(dataRoot, preferences);
-    console.info(`user_preferences.saved requestId=${requestId} theme=${preferences.theme} fontFamily=${preferences.fontFamily} fontSize=${preferences.fontSize} elapsedMs=${Date.now() - startedAt}`);
+    console.info(`user_preferences.saved requestId=${requestId} theme=${preferences.theme} fontFamily=${preferences.fontFamily} fontSize=${preferences.fontSize} sidebarWidth=${preferences.sidebarWidth} elapsedMs=${Date.now() - startedAt}`);
     res.json(preferences);
   } catch (error) {
     console.error(`user_preferences.save_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    throw error;
+  }
+});
+
+api.get("/permissions", (_req, res) => {
+  res.json(readPermissionRules(dataRoot));
+});
+
+api.put("/permissions", (req, res) => {
+  const requestId = randomUUID();
+  const startedAt = Date.now();
+  try {
+    const permissions = normalizePermissionRules(req.body);
+    writePermissionRules(dataRoot, permissions);
+    console.info(`user_permissions.saved requestId=${requestId} allowlist=${permissions.allowlist.length} denylist=${permissions.denylist.length} elapsedMs=${Date.now() - startedAt}`);
+    res.json(permissions);
+  } catch (error) {
+    console.error(`user_permissions.save_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
     throw error;
   }
 });
@@ -612,7 +631,10 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   const emit = (event: StreamEvent) => {
     if (!res.destroyed && !res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
   };
-  const interactions = createInteractions(emit, controller.signal);
+  const interactions = createInteractions(emit, controller.signal, {
+    initialMode: mode,
+    getRules: () => readPermissionRules(dataRoot),
+  });
   activeRun = { turnId: turn.id, controller, interactions };
   res.once("close", () => {
     if (!res.writableEnded) controller.abort();
@@ -713,6 +735,19 @@ api.post("/turns/:turnId/stop", (req, res) => {
   }
   activeRun.controller.abort();
   res.sendStatus(204);
+});
+
+api.post("/turns/:turnId/permission-mode", (req, res) => {
+  const mode = req.body?.mode;
+  if (mode !== "review" && mode !== "auto" && mode !== "read") {
+    res.status(400).json({ error: "权限级别仅支持需要审批、自动允许或只读模式。" });
+    return;
+  }
+  if (activeRun?.turnId !== req.params.turnId || !activeRun.interactions.setSessionMode(mode)) {
+    res.status(409).json({ error: "这轮任务已经结束，无法更改权限级别。" });
+    return;
+  }
+  res.json({ mode });
 });
 
 api.post("/turns/:turnId/interactions/:interactionId", (req, res) => {

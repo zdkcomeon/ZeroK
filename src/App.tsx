@@ -2,19 +2,29 @@ import {
   Braces, ChevronRight, CircleAlert, FlaskConical, FolderOpen, Layers3, LoaderCircle,
   PanelLeft, X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { availableModes, type Mode } from "../shared/protocol";
 import { providerIsReady, type ProviderProfile } from "../shared/providers";
 import { Composer } from "./Composer";
 import { SettingsPanel, type SettingsSection } from "./SettingsPanel";
 import { loadProfileFromServer } from "./profile";
-import { loadPreferencesFromServer } from "./theme";
+import {
+  defaultSidebarWidth, loadPreferencesFromServer, maxSidebarWidth, minSidebarWidth,
+  normalizeSidebarWidth, readPreferences, updatePreferences,
+} from "./theme";
 import { Transcript } from "./Transcript";
 import { Sidebar, WorkspaceDialog, WorkspaceDropdown } from "./WorkspaceChrome";
 import { useWorkspace } from "./useWorkspace";
 
 const mobileQuery = "(max-width: 820px)";
 type ComposerPreference = { providerId?: string; model?: string; mode?: Mode };
+
+function clampSidebarWidth(width: number) {
+  const ceiling = typeof window === "undefined"
+    ? maxSidebarWidth
+    : Math.min(maxSidebarWidth, Math.max(minSidebarWidth, Math.floor(window.innerWidth * 0.55)));
+  return Math.round(Math.min(ceiling, Math.max(minSidebarWidth, width)));
+}
 
 const ideas = [
   {
@@ -38,12 +48,16 @@ function App() {
   const state = useWorkspace();
   const { workspace, workspaces, providers, summaries, selectedId, active, connectionError, threadError, notice, thread } = state;
   const [sidebarOpen, setSidebarOpen] = useState(() => !matchMedia(mobileQuery).matches);
+  const [sidebarWidth, setSidebarWidth] = useState(() => normalizeSidebarWidth(readPreferences().sidebarWidth));
+  const [sidebarResizing, setSidebarResizing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [panel, setPanel] = useState<"workspace" | "settings" | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [settings, setSettings] = useState<Record<string, ComposerPreference>>({});
   const field = useRef<HTMLTextAreaElement>(null);
+  const sidebarDrag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  const sidebarWidthRef = useRef(sidebarWidth);
   const draftId = `${workspace?.id ?? "pending"}/${selectedId ?? "new"}`;
   const draft = drafts[draftId] ?? "";
   const lastTurn = thread?.turns.at(-1);
@@ -68,13 +82,57 @@ function App() {
     : !provider ? "请添加提供商" : providerReady ? provider.name : `${provider.name}（待配置）`;
 
   useEffect(() => {
-    void loadPreferencesFromServer().catch(() => {
+    void loadPreferencesFromServer().then((preferences) => {
+      applySidebarWidth(preferences.sidebarWidth);
+    }).catch(() => {
       // Keep local cache when the preferences endpoint is temporarily unavailable.
     });
     void loadProfileFromServer().catch(() => {
       // Keep local profile cache when the profile endpoint is temporarily unavailable.
     });
   }, []);
+
+  function applySidebarWidth(width: number) {
+    const next = clampSidebarWidth(width);
+    sidebarWidthRef.current = next;
+    setSidebarWidth(next);
+    document.documentElement.style.setProperty("--sidebar-width", `${next}px`);
+    return next;
+  }
+
+  function beginSidebarResize(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (matchMedia(mobileQuery).matches || !sidebarOpen) return;
+    event.preventDefault();
+    sidebarDrag.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: sidebarWidthRef.current,
+    };
+    setSidebarResizing(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveSidebarResize(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = sidebarDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    applySidebarWidth(drag.startWidth + (event.clientX - drag.startX));
+  }
+
+  function endSidebarResize(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = sidebarDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    sidebarDrag.current = null;
+    setSidebarResizing(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    updatePreferences({ sidebarWidth: sidebarWidthRef.current });
+  }
+
+  function resetSidebarWidth() {
+    const next = applySidebarWidth(defaultSidebarWidth);
+    updatePreferences({ sidebarWidth: next });
+  }
 
   function closeMobileSidebar() {
     if (matchMedia(mobileQuery).matches) setSidebarOpen(false);
@@ -155,7 +213,12 @@ function App() {
     <Composer value={draft} onChange={setDraft} onSend={send}
       providers={providers} provider={provider} setProvider={selectProvider}
       model={model} setModel={(model) => setPreference({ model })}
-      mode={mode} setMode={(mode) => setPreference({ mode })} branch={workspace?.branch}
+      mode={mode} setMode={(next) => {
+        setPreference({ mode: next });
+        if (ownRun && (next === "review" || next === "auto" || next === "read")) {
+          void state.setPermissionMode(ownRun.turnId, next).catch(() => undefined);
+        }
+      }} branch={workspace?.branch}
       workspaceId={workspace?.id} threadId={selectedId} followUp={Boolean(selectedId)} field={field}
       running={Boolean(ownRun)} stopAvailable={Boolean(ownRun?.ready)} stopping={Boolean(ownRun?.stopping)}
       disabled={Boolean((active && !ownRun) || connectionError || !workspace || !provider || !model)}
@@ -169,7 +232,7 @@ function App() {
   );
 
   return (
-    <div className="shell">
+    <div className={`shell${sidebarResizing ? " is-resizing" : ""}`}>
       {sidebarOpen && <button type="button" className="sidebar-scrim" aria-label="关闭任务栏" onClick={() => setSidebarOpen(false)} />}
       <Sidebar workspace={workspace} workspaces={workspaces} error={connectionError} historyError={state.historyError}
         historyLoading={state.historyLoading} open={sidebarOpen} searchOpen={searchOpen}
@@ -185,6 +248,23 @@ function App() {
         archiveThreads={async (ids, archived) => { await state.archiveThreads(ids, archived); }}
         updateThread={async (id, patch) => state.updateThread(id, patch)}
         autoTitleThread={async (id) => state.autoTitleThread(id)} />
+      {sidebarOpen && (
+        <button
+          type="button"
+          className={`shell-split${sidebarResizing ? " is-dragging" : ""}`}
+          aria-label="调整侧栏宽度"
+          title="拖动调整侧栏宽度，双击恢复默认"
+          aria-orientation="vertical"
+          aria-valuemin={minSidebarWidth}
+          aria-valuemax={maxSidebarWidth}
+          aria-valuenow={sidebarWidth}
+          onPointerDown={beginSidebarResize}
+          onPointerMove={moveSidebarResize}
+          onPointerUp={endSidebarResize}
+          onPointerCancel={endSidebarResize}
+          onDoubleClick={resetSidebarWidth}
+        />
+      )}
       <main className="main-panel">
         <header className="topbar">
           <div className="breadcrumb">
@@ -226,7 +306,8 @@ function App() {
           </div>
         ) : (
           <>
-            {thread ? <Transcript thread={thread} active={ownRun} respond={state.respond} /> : (
+            {thread ? <Transcript thread={thread} active={ownRun} respond={state.respond}
+              onAllowSession={() => setPreference({ mode: "auto" })} /> : (
               <div className="thread-loading">
                 {threadError ? <><CircleAlert size={22} /><p>{threadError}</p>
                   <button type="button" className="secondary-button" onClick={newTask}>返回新建任务</button></>

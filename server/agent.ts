@@ -146,7 +146,7 @@ export async function runAgent(options: RunOptions) {
         settings: {
           autoMemoryEnabled: false,
           permissions: {
-            ask: editTools,
+            ask: turn.mode === "auto" ? [] : editTools,
             blockReadsOutsideWorkingDirectories: true,
             blockWritesOutsideWorkingDirectories: true,
           },
