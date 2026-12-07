@@ -81,18 +81,29 @@ code, kbd, pre { font-family: var(--mono); }
   overflow: hidden;
 }
 html.zerok-mac .shell { padding-top: 38px; }
-html.zerok-mac .shell::before {
+html.zerok-mac .shell::before,
+html.zerok-mac .settings-page::before {
   content: "";
   position: absolute;
-  z-index: 30;
+  z-index: 2;
   top: 0;
   left: 0;
   right: 0;
   height: 38px;
   -webkit-app-region: drag;
 }
-html.zerok-mac.zerok-fullscreen .shell { padding-top: 0; }
-html.zerok-mac.zerok-fullscreen .shell::before { display: none; }
+html.zerok-mac .settings-page,
+html.zerok-mac .workspace-dialog { padding-top: 38px; }
+html.zerok-mac button,
+html.zerok-mac input,
+html.zerok-mac textarea,
+html.zerok-mac select,
+html.zerok-mac a { -webkit-app-region: no-drag; }
+html.zerok-mac.zerok-fullscreen .shell,
+html.zerok-mac.zerok-fullscreen .settings-page,
+html.zerok-mac.zerok-fullscreen .workspace-dialog { padding-top: 0; }
+html.zerok-mac.zerok-fullscreen .shell::before,
+html.zerok-mac.zerok-fullscreen .settings-page::before { display: none; }
 
 .sidebar {
   width: var(--sidebar-width, 248px);
