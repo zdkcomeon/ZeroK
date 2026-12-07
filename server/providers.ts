@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { Router, type ErrorRequestHandler } from "express";
 import {
-  providerAuthLabels, type ProviderAuth, type ProviderConfig, type ProviderProfile,
+  isContextWindowTokens, modelContextPolicy, providerAuthLabels, type ModelContextSettings,
+  type ProviderAuth, type ProviderConfig, type ProviderProfile,
 } from "../shared/providers";
 import {
   type ConfigProvider, readAuth, readConfig, saveProviderFiles,
@@ -28,12 +29,16 @@ function toProfile({ apiKey, ...provider }: StoredProvider): ProviderProfile {
 }
 
 function fromConfig(provider: ConfigProvider, apiKey?: string): StoredProvider {
+  const contextSettings = Object.fromEntries(Object.entries(provider.context_settings ?? {}).map(([model, setting]) => [
+    model, { windowTokens: setting.window_tokens, compactionPercent: setting.compaction_percent },
+  ]));
   return {
     id: provider.id,
     name: provider.name,
     baseUrl: provider.base_url,
     auth: provider.auth,
     models: provider.models,
+    ...migrateLegacyWindows(provider.base_url, provider.context_windows, contextSettings),
     apiKey,
   };
 }
@@ -45,10 +50,66 @@ function toConfig(provider: StoredProvider): ConfigProvider {
     base_url: provider.baseUrl,
     auth: provider.auth,
     models: provider.models,
+    ...(provider.contextWindows ? { context_windows: provider.contextWindows } : {}),
+    ...(provider.contextSettings ? { context_settings: Object.fromEntries(Object.entries(provider.contextSettings).map(([model, setting]) => [
+      model, {
+        ...(setting.windowTokens !== undefined ? { window_tokens: setting.windowTokens } : {}),
+        ...(setting.compactionPercent !== undefined ? { compaction_percent: setting.compactionPercent } : {}),
+      },
+    ])) } : {}),
   };
 }
 
 class InvalidProvider extends Error {}
+
+function migrateLegacyWindows(baseUrl: string, contextWindows?: Record<string, number>, contextSettings?: Record<string, ModelContextSettings>) {
+  const ceilings = { ...contextWindows };
+  const settings = { ...contextSettings };
+  for (const [model, tokens] of Object.entries(ceilings)) {
+    const { documentedWindowTokens, minimumWindowTokens } = modelContextPolicy({ baseUrl }, model);
+    if (documentedWindowTokens === null || minimumWindowTokens === null) continue;
+    if (settings[model]?.windowTokens === undefined) {
+      const windowTokens = Math.max(minimumWindowTokens, Math.min(tokens, documentedWindowTokens));
+      settings[model] = { ...settings[model], windowTokens };
+    }
+    delete ceilings[model];
+  }
+  return {
+    contextWindows: Object.keys(ceilings).length ? ceilings : undefined,
+    contextSettings: Object.keys(settings).length ? settings : undefined,
+  };
+}
+
+function parseContextSettings(value: unknown, baseUrl: string, models: string[], contextWindows?: Record<string, number>) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidProvider("请按模型填写上下文设置。");
+  const entries: [string, ModelContextSettings][] = [];
+  for (const [model, setting] of Object.entries(value)) {
+    if (!models.includes(model) || !setting || typeof setting !== "object" || Array.isArray(setting)) {
+      throw new InvalidProvider("上下文设置须对应已填写的模型 ID。");
+    }
+    const { windowTokens, compactionPercent } = setting as Record<string, unknown>;
+    if (windowTokens === undefined && compactionPercent === undefined) continue;
+    if (windowTokens !== undefined && !isContextWindowTokens(windowTokens)) {
+      throw new InvalidProvider(`${model} 的使用窗口须为正整数。`);
+    }
+    if (compactionPercent !== undefined && (typeof compactionPercent !== "number" || !Number.isInteger(compactionPercent))) {
+      throw new InvalidProvider(`${model} 的压缩阈值须为整数百分比。`);
+    }
+    const config: ModelContextSettings = { windowTokens, compactionPercent };
+    const policy = modelContextPolicy({ baseUrl, contextWindows, contextSettings: { [model]: config } }, model);
+    if (policy.modelWindowTokens === null) throw new InvalidProvider(`请先填写 ${model} 的模型上限。`);
+    if (windowTokens !== undefined && (policy.minimumWindowTokens === null
+      || windowTokens < policy.minimumWindowTokens || windowTokens > policy.modelWindowTokens)) {
+      throw new InvalidProvider(`${model} 的使用窗口须在 ${policy.minimumWindowTokens} 到 ${policy.modelWindowTokens} tokens 之间。`);
+    }
+    if (compactionPercent !== undefined && policy.compactionPercent === null) {
+      const range = policy.minimumCompactionPercent === null ? "当前窗口由 SDK 自动管理" : `须在 ${policy.minimumCompactionPercent}% 到 ${policy.maximumCompactionPercent}% 之间`;
+      throw new InvalidProvider(`${model} 的压缩阈值${range}。`);
+    }
+    entries.push([model, config]);
+  }
+  return Object.fromEntries(entries);
+}
 
 function parseProvider(body: unknown, previous?: StoredProvider): Omit<StoredProvider, "id"> {
   if (!body || typeof body !== "object") throw new InvalidProvider("请填写提供商配置。");
@@ -75,6 +136,26 @@ function parseProvider(body: unknown, previous?: StoredProvider): Omit<StoredPro
     throw new InvalidProvider("请填写 1–50 个有效的模型 ID，每行一个。");
   }
   const models = Array.from(new Set<string>(input.models.map((id: string) => id.trim())));
+  let contextWindows: ProviderConfig["contextWindows"];
+  if (input.contextWindows !== undefined) {
+    const limits = input.contextWindows;
+    if (!limits || typeof limits !== "object" || Array.isArray(limits)) {
+      throw new InvalidProvider("上下文窗口必须按模型 ID 提供。");
+    }
+    const entries = Object.entries(limits);
+    if (entries.some(([model, tokens]) => !models.includes(model) || !isContextWindowTokens(tokens))) {
+      throw new InvalidProvider("上下文窗口须对应已填写的模型 ID，Token 数须为正整数。");
+    }
+    if (entries.length) contextWindows = Object.fromEntries(entries);
+  } else if (previous?.baseUrl === baseUrl && previous.contextWindows) {
+    const entries = Object.entries(previous.contextWindows).filter(([model]) => models.includes(model));
+    if (entries.length) contextWindows = Object.fromEntries(entries);
+  }
+  const contextSettings = input.contextSettings !== undefined
+    ? parseContextSettings(input.contextSettings, baseUrl, models, contextWindows)
+    : previous?.baseUrl === baseUrl
+      ? Object.fromEntries(Object.entries(previous.contextSettings ?? {}).filter(([model]) => models.includes(model)))
+      : undefined;
   const key = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
   if (key && !/^[\x21-\x7e]{1,2048}$/.test(key)) throw new InvalidProvider("密钥格式有误。");
 
@@ -83,7 +164,7 @@ function parseProvider(body: unknown, previous?: StoredProvider): Omit<StoredPro
   if (auth !== "none" && !apiKey) {
     throw new InvalidProvider(previous ? "变更 API 域名或认证方式后，请重新填写密钥。" : "请填写该提供商的 API 密钥。");
   }
-  return { name, baseUrl, auth, models, apiKey };
+  return { name, baseUrl, auth, models, ...migrateLegacyWindows(baseUrl, contextWindows, contextSettings), apiKey };
 }
 
 function loadSavedProviders(dataRoot: string): StoredProvider[] {
@@ -203,7 +284,16 @@ export function providerRuntime(provider: StoredProvider, model: string): Provid
     ANTHROPIC_AUTH_TOKEN: provider.auth === "bearer" ? provider.apiKey : provider.auth === "none" ? "ollama" : "",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   });
+  const context = modelContextPolicy(provider, model);
+  if (context.autoCompactWindowTokens !== null) {
+    env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(context.autoCompactWindowTokens);
+    delete env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
+  } else if (context.compactionPercent !== null) {
+    env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(context.compactionPercent);
+  }
+  const maxContextTokens = context.windowTokens ?? context.modelWindowTokens;
   if (!claudePricing) {
+    if (maxContextTokens !== null) env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(maxContextTokens);
     Object.assign(env, {
       ANTHROPIC_MODEL: model,
       ANTHROPIC_DEFAULT_SONNET_MODEL: model,
@@ -213,6 +303,8 @@ export function providerRuntime(provider: StoredProvider, model: string): Provid
       ANTHROPIC_SMALL_FAST_MODEL: model,
       CLAUDE_CODE_SUBAGENT_MODEL: model,
     });
+  } else if (maxContextTokens !== null && maxContextTokens !== context.modelWindowTokens) {
+    env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(maxContextTokens);
   }
   return { model, env, secret: provider.apiKey, claudePricing };
 }

@@ -38,6 +38,10 @@ const fontStacks: Record<FontFamily, string> = {
   mono: `"SF Mono", Menlo, Consolas, "PingFang SC", "Microsoft YaHei", monospace`,
 };
 
+let fallbackPreferences = defaultPreferences;
+let preferenceRevision = 0;
+let preferenceSave = Promise.resolve();
+
 export function readPreferences(): AppPreferences {
   try {
     const raw = localStorage.getItem(preferencesStorageKey);
@@ -47,10 +51,11 @@ export function readPreferences(): AppPreferences {
   } catch {
     // Fall through to defaults when storage is unavailable.
   }
-  return { ...defaultPreferences };
+  return { ...fallbackPreferences };
 }
 
 export function writePreferences(preferences: AppPreferences) {
+  fallbackPreferences = preferences;
   try {
     localStorage.setItem(preferencesStorageKey, JSON.stringify(preferences));
     localStorage.setItem(themeStorageKey, preferences.theme);
@@ -78,28 +83,34 @@ export function applyPreferences(preferences: AppPreferences = readPreferences()
 
 export function updatePreferences(patch: Partial<AppPreferences>): AppPreferences {
   const next = normalizePreferences({ ...readPreferences(), ...patch });
+  preferenceRevision++;
   writePreferences(next);
   applyPreferences(next);
-  void persistPreferences(next).catch(() => {
-    // Local cache remains; next successful sync will rewrite config.toml.
+  void persistPreferences(patch).catch(() => {
+    // Keep the local choice until the next successful save or reload.
   });
   return next;
 }
 
 export async function loadPreferencesFromServer(): Promise<AppPreferences> {
+  const revision = preferenceRevision;
   const local = readPreferences();
   const remote = normalizePreferences(await get<AppPreferences>("/preferences"));
+  if (preferenceRevision !== revision) return readPreferences();
   const remoteIsDefault = JSON.stringify(remote) === JSON.stringify(defaultPreferences);
-  const localHasCustom = JSON.stringify(local) !== JSON.stringify(defaultPreferences);
-  const next = remoteIsDefault && localHasCustom ? local : remote;
+  const { theme, fontFamily, fontSize, sidebarWidth } = local;
+  const appearance = { theme, fontFamily, fontSize, sidebarWidth };
+  const next = remoteIsDefault ? { ...remote, ...appearance } : remote;
   writePreferences(next);
   applyPreferences(next);
-  if (remoteIsDefault && localHasCustom) await persistPreferences(next);
+  if (remoteIsDefault && JSON.stringify(next) !== JSON.stringify(remote)) await persistPreferences(appearance);
   return next;
 }
 
-async function persistPreferences(preferences: AppPreferences) {
-  await post("/preferences", preferences, "PUT");
+function persistPreferences(patch: Partial<AppPreferences>) {
+  const save = preferenceSave.then(async () => { await post("/preferences", patch, "PUT"); });
+  preferenceSave = save.catch(() => undefined);
+  return save;
 }
 
 applyPreferences();

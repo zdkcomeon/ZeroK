@@ -1,3 +1,7 @@
+import type { PromptAttachment } from "./attachments";
+
+export type { PromptAttachment } from "./attachments";
+
 export const modes = {
   review: "需要审批",
   auto: "自动允许",
@@ -14,6 +18,13 @@ export type TurnStatus = "running" | "complete" | "stopped" | "error";
 /** Claude Agent SDK 可用的工具权限。 */
 export const availableModes = ["review", "auto", "read"] as const satisfies readonly Mode[];
 
+export const thinkingEfforts = ["default", "low", "medium", "high", "xhigh", "max"] as const;
+export type ThinkingEffort = (typeof thinkingEfforts)[number];
+
+export function isThinkingEffort(value: unknown): value is ThinkingEffort {
+  return thinkingEfforts.some((effort) => effort === value);
+}
+
 /** 已登记的本机项目工作区。 */
 export interface Workspace {
   /** `id` 是稳定的 UUID，用于选择工作区。 */
@@ -24,6 +35,8 @@ export interface Workspace {
   path: string;
   /** `branch` 是当前 Git 分支。分离 HEAD 时返回 `detached HEAD`，无法读取时返回 null。 */
   branch: string | null;
+  /** `changeSummary` 是相对 HEAD 的增删摘要，例如 `+12 -3`；无法读取时省略。 */
+  changeSummary?: string | null;
 }
 
 /** 登记一个本机项目目录的 JSON 请求。 */
@@ -163,12 +176,16 @@ export interface Thread extends ThreadSummary {
 export interface CreateTurnRequest {
   /** `id` 必填，消息 UUID，同一任务内不可重复。 */
   id: string;
-  /** `prompt` 必填，去除两端空白后最多 32000 个字符。 */
+  /** `prompt` 去除两端空白后最多 32000 个字符；有附件时可为空，服务端会补默认说明。 */
   prompt: string;
+  /** `attachments` 可选，本轮上传的图片 / PDF / 文本附件。 */
+  attachments?: PromptAttachment[];
   /** `providerId` 是模型提供商 ID。 */
   providerId: string;
   /** `model` 是提供商支持的模型 ID。 */
   model: string;
+  /** `effort` 可选，取当前模型支持的 default、low、medium、high、xhigh 或 max。default 采用模型默认档位，省略时沿用运行时的原有设置。 */
+  effort?: ThinkingEffort;
   /** `mode` 必填，可取 review、auto 或 read。 */
   mode: Mode;
 }
@@ -179,13 +196,17 @@ export interface Turn {
   id: string;
   /** `prompt` 是用户提交的任务内容。 */
   prompt: string;
+  /** `attachments` 是本轮附件元数据（历史通常不含完整 base64）。 */
+  attachments?: PromptAttachment[];
   /** `model` 是所用模型的 ID。 */
   model: string;
+  /** `effort` 是这一轮请求的思考档位，取值与请求一致。未指定档位的记录省略此字段。 */
+  effort?: ThinkingEffort;
   /** `providerId` 是提供商 ID，旧任务可能省略。 */
   providerId?: string;
   /** `providerName` 是该轮发送时的提供商名称，未记录时省略。 */
   providerName?: string;
-  /** `mode` 是该轮工具权限，可取 review、read；旧任务可能为 write。 */
+  /** `mode` 是该轮工具权限，可取 review、auto 或 read，旧任务可能为 write。 */
   mode: Mode;
   /** `startedAt` 是开始时间，使用毫秒 Unix 时间戳。 */
   startedAt: number;

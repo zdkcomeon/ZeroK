@@ -1,3 +1,5 @@
+import { isThinkingEffort, type ThinkingEffort } from "./protocol";
+
 export type Theme = "system" | "light" | "dark";
 export type FontFamily = "system" | "sans" | "serif" | "mono";
 export type FontSize = "small" | "medium" | "large";
@@ -6,12 +8,18 @@ export const defaultSidebarWidth = 248;
 export const minSidebarWidth = 200;
 export const maxSidebarWidth = 480;
 
+/** 应用设置。读取时返回当前值，更新时可只提交要修改的字段。 */
 export interface AppPreferences {
+  /** `theme` 是颜色主题，默认 system。 */
   theme: Theme;
+  /** `fontFamily` 是界面字体，默认 system。 */
   fontFamily: FontFamily;
+  /** `fontSize` 是界面字号档位，默认 medium。 */
   fontSize: FontSize;
-  /** 桌面端侧栏宽度，单位像素；写入 `.zerok/config.toml` 的 `[ui].sidebar_width`。 */
+  /** `sidebarWidth` 是桌面端侧栏宽度，单位像素，取 200 到 480，默认 248。 */
   sidebarWidth: number;
+  /** `thinkingEffort` 是输入框记住的思考档位，取 default、low、medium、high、xhigh 或 max，默认 default。 */
+  thinkingEffort: ThinkingEffort;
 }
 
 export const defaultPreferences: AppPreferences = {
@@ -19,6 +27,7 @@ export const defaultPreferences: AppPreferences = {
   fontFamily: "system",
   fontSize: "medium",
   sidebarWidth: defaultSidebarWidth,
+  thinkingEffort: "default",
 };
 
 export function isTheme(value: unknown): value is Theme {
@@ -47,5 +56,6 @@ export function normalizePreferences(value: unknown): AppPreferences {
     fontFamily: isFontFamily(row.fontFamily) ? row.fontFamily : defaultPreferences.fontFamily,
     fontSize: isFontSize(row.fontSize) ? row.fontSize : defaultPreferences.fontSize,
     sidebarWidth: normalizeSidebarWidth(row.sidebarWidth ?? row.sidebar_width),
+    thinkingEffort: isThinkingEffort(row.thinkingEffort) ? row.thinkingEffort : defaultPreferences.thinkingEffort,
   };
 }

@@ -11,8 +11,6 @@ import type { Thread } from "../shared/protocol";
 import { readMcpConfig, readSkillsConfig } from "./user-config";
 import { zerokIdentityPrompt } from "./zerok-identity";
 
-const defaultWindowTokens = 200_000;
-
 /** 内置 Agent 工具 schema 的粗估（无官方 tokenizer 时的占位）。 */
 const builtinToolTokens = 4_200;
 
@@ -117,7 +115,8 @@ export function buildContextUsage(options: {
   workspacePath: string;
   thread?: Thread;
   draft?: string;
-  windowTokens?: number;
+  model?: string;
+  windowTokens: number | null;
 }): ContextUsageReport {
   const startedAt = Date.now();
   const skills = readSkillsConfig(options.dataRoot);
@@ -139,18 +138,19 @@ export function buildContextUsage(options: {
   ].filter((item) => item.tokens > 0 || item.kind === "system" || item.kind === "tools" || item.kind === "conversation");
 
   const usedTokens = segments.reduce((sum, item) => sum + item.tokens, 0);
-  const windowTokens = options.windowTokens ?? defaultWindowTokens;
-  const percent = windowTokens > 0 ? Math.min(100, Math.round((usedTokens / windowTokens) * 100)) : 0;
+  const windowTokens = options.windowTokens;
+  const percent = windowTokens === null ? null : Math.min(100, Math.round((usedTokens / windowTokens) * 100));
 
   console.info(
-    `context_usage.built workspaceId=${options.workspaceId} threadId=${options.thread?.id ?? "-"} `
-    + `used=${usedTokens} window=${windowTokens} percent=${percent} elapsedMs=${Date.now() - startedAt}`,
+    `Context usage estimated workspaceId=${options.workspaceId} threadId=${options.thread?.id ?? "-"} `
+    + `usedTokens=${usedTokens} windowTokens=${windowTokens} percent=${percent} elapsedMs=${Date.now() - startedAt}`,
   );
 
   return {
     usedTokens,
     windowTokens,
     percent,
+    model: options.model,
     segments,
     estimated: true,
     threadId: options.thread?.id,

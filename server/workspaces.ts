@@ -114,15 +114,36 @@ export function openWorkspaceStore(database: DatabaseSync, defaultPath: string) 
   };
 }
 
+async function gitChangeSummary(cwd: string): Promise<string | null> {
+  try {
+    const { stdout } = await exec("git", ["diff", "--numstat", "HEAD"], { cwd, timeout: 2_500 });
+    let added = 0;
+    let deleted = 0;
+    for (const line of stdout.split("\n")) {
+      if (!line.trim()) continue;
+      const [plus, minus] = line.split("\t");
+      if (plus === "-" || minus === "-") continue;
+      added += Number(plus) || 0;
+      deleted += Number(minus) || 0;
+    }
+    if (!added && !deleted) return null;
+    return `+${added} -${deleted}`;
+  } catch {
+    return null;
+  }
+}
+
 export async function describeWorkspace({ id, path }: RegisteredWorkspace): Promise<Workspace> {
   let branch: string | null = null;
+  let changeSummary: string | null = null;
   try {
     if (await workspaceDirectory(path) === path) {
       const { stdout } = await exec("git", ["branch", "--show-current"], { cwd: path, timeout: 2_000 });
       branch = stdout.trim() || "detached HEAD";
+      changeSummary = await gitChangeSummary(path);
     }
   } catch {
     // History remains available when Git or the directory cannot be reached.
   }
-  return { id, name: basename(path) || path, path, branch };
+  return { id, name: basename(path) || path, path, branch, changeSummary };
 }

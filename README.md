@@ -34,6 +34,7 @@ bun run dev
 - **多项目工作区**。添加本机目录，在侧栏切换项目。任务记录按项目显示，继续任务时仍从该项目目录运行。
 - **任务记录**。按标题搜索当前工作区的任务，也可以重命名、置顶、归档或标记为未读。
 - **模型提供商**。使用内置预设或填写自己的 Anthropic Messages API 地址，在输入框下方切换提供商和模型。
+- **思考级别**。点击模型旁的思考档位并拖动滑块。可选档位随模型变化，所选档位从下一轮生效，ZeroK 会记住选择。
 - **执行过程**。实时查看回复，展开工具的输入和输出，回应 Agent 的提问或审批请求，也可以停止当前轮次。输入框旁可以查看估算的上下文用量。
 - **MCP 与技能**。手动添加或从其他本机工具导入 MCP 配置和技能，按需启用。
 - **外观与个人资料**。在设置中调整主题、字体、字号和侧栏宽度，也可以设置昵称和头像。
@@ -54,6 +55,36 @@ bun run dev
 2. 保存后，在任务输入框下方选择提供商和模型。可以在同一个任务里继续对话，并在下一轮切换模型。
 
 Base URL 需要支持 Anthropic Messages API。只有 OpenAI Chat Completions 接口时，可以通过兼容网关接入。要让 Agent 使用文件和终端工具，请选择支持工具调用的模型。
+
+### 调整模型的思考级别
+
+选择 `默认` 时由模型或服务决定思考级别。显式档位通过模型请求的 `output_config.effort` 生效。切换到不支持当前档位的模型时，输入框会显示 `默认`。
+
+| 提供商与预设模型 | 可选档位 | 官方说明 |
+| --- | --- | --- |
+| Anthropic Claude Opus、Sonnet、Haiku 预设 | `low`、`medium`、`high`、`xhigh`、`max`。显式指定较早的模型 ID 时按该版本调整。 | [Claude](https://platform.claude.com/docs/en/build-with-claude/effort#effort-levels) |
+| DeepSeek Flash、V4 Pro | `low`、`high`、`max` | [DeepSeek](https://api-docs.deepseek.com/api/list-models/) |
+| 智谱 GLM-5.4、GLM-5.3-Flash | `low`、`high`、`max` | [智谱](https://docs.bigmodel.cn/cn/guide/capabilities/thinking) |
+| MiniMax M3.1 Flash、M4 | `low`、`medium`、`high`、`xhigh`、`max` | [MiniMax 国内站](https://platform.minimax.cn/docs/api-reference/text-anthropic-api)、[国际站](https://platform.minimax.io/docs/api-reference/text-anthropic-api) |
+| OpenRouter Auto | 由路由器决定 | [OpenRouter](https://openrouter.ai/docs/guides/routing/routers/auto-router) |
+| Ollama Qwen 3.5 | 使用本机模型的默认设置 | [Ollama](https://docs.ollama.com/api/anthropic-compatibility) |
+
+尚未确认档位的自定义端点和模型使用默认设置。
+
+### 查看模型的上下文用量
+
+点击输入框右侧的圆环可查看用量。比例以当前所选模型的使用窗口为准，已用 token 数为估算。OpenRouter Auto、Ollama 本地模型等窗口不固定的配置，会先显示估算用量和上限未知。
+
+在 `设置 → 模型提供商 → 模型上下文` 选中模型，可以查看模型上限、调整使用窗口，以及指定自动压缩比例。使用窗口默认采用推荐值，例如 GLM-5.4 推荐 512,000 tokens。其他已知预设使用模型上限，压缩阈值默认由 Claude Code 自动选择。知道自定义模型的上限时，可在同一区域填写。
+
+压缩比例按该模型的使用窗口换算。例如，300,000 tokens 的窗口设为 60%，会在约 180,000 tokens 时触发自动压缩。可设范围取决于窗口大小和 Claude Code 为输出及压缩预留的空间。`恢复推荐` 只重置正在编辑的模型，保存后从下一轮生效。模型上限和覆盖设置分别保存在 `.zerok/config.toml` 的 `context_windows` 和 `context_settings` 中。 [Claude Code 自动压缩](https://code.claude.com/docs/en/model-config#context-window-and-auto-compaction) · [智谱 GLM-5.4 推荐配置](https://docs.bigmodel.cn/cn/coding-plan/latest-model)
+
+| 模型 | 内置上下文窗口（token） |
+| --- | --- |
+| Claude Opus、Sonnet、Haiku 5.5 | 1,000,000。Opus 4.6、Sonnet 4.6 默认 200,000，带 `[1m]` 时为 1,000,000。 [Claude Code](https://code.claude.com/docs/en/model-config#extended-context) |
+| DeepSeek Flash、V4 Pro | 1,048,576。 [DeepSeek](https://api-docs.deepseek.com/api/list-models/) |
+| GLM-5.4、GLM-5.3-Flash | 1,000,000。 [GLM-5.4](https://docs.bigmodel.cn/cn/guide/models/glm-5.4) · [GLM-5.3-Flash](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash) |
+| MiniMax M3.1 Flash、M4 | 1,000,000。 [MiniMax](https://platform.minimax.io/docs/api-reference/text-anthropic-api) |
 
 ### 添加项目和开始任务
 
@@ -81,7 +112,7 @@ Base URL 需要支持 Anthropic Messages API。只有 OpenAI Chat Completions �
 
 | 文件 | 内容 |
 | --- | --- |
-| `config.toml` | 模型提供商、外观设置和工具权限规则 |
+| `config.toml` | 模型提供商、外观设置、思考档位（`[ui].thinking_effort`）和工具权限规则 |
 | `auth.json` | 模型提供商的 API 密钥，文件权限为 `0600` |
 | `profile.json` | 昵称和自定义头像 |
 | `mcp.json` | MCP 服务配置 |

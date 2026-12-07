@@ -179,6 +179,17 @@ async function boot() {
     return result.canceled ? null : result.filePaths[0] ?? null;
   });
 
+  ipcMain.handle("zerok:reveal-path", async (_event, path) => {
+    if (typeof path !== "string" || !path.trim()) return false;
+    try {
+      const error = await shell.openPath(path.trim());
+      return !error;
+    } catch (error) {
+      console.error("zerok.reveal_path_failed", error);
+      return false;
+    }
+  });
+
   serverPort = await freePort();
   serverProcess = await spawnServer(serverPort);
   await waitForServer(serverPort, serverProcess);

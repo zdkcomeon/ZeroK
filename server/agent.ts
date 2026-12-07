@@ -3,6 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getSessionInfo, importSessionToStore, query } from "@anthropic-ai/claude-agent-sdk";
 import type { CanUseTool, McpServerConfig, Query, SDKUserMessage, SessionStore } from "@anthropic-ai/claude-agent-sdk";
+import {
+  isImageMimeType, isPdfMimeType, isTextLikeMimeType, type PromptAttachment,
+} from "../shared/attachments";
 import type { McpServerEntry, SkillsConfigFile } from "../shared/extensions";
 import { updateParts, type PartUpdate, type ToolPart, type Turn } from "../shared/protocol";
 import type { ProviderRuntime } from "./providers";
@@ -42,6 +45,53 @@ interface RunOptions {
   saveSession: () => void;
   mcpServers?: McpServerEntry[];
   skills?: SkillsConfigFile;
+  /** 本轮请求携带的完整附件（含 base64）；优先于 turn.attachments。 */
+  attachments?: PromptAttachment[];
+}
+
+function buildUserContent(prompt: string, attachments: PromptAttachment[]) {
+  const text = prompt.trim() || (attachments.length ? "请查看附件。" : "");
+  if (!attachments.length) return text;
+
+  const blocks: Array<
+    | { type: "text"; text: string }
+    | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
+    | { type: "document"; title: string; source: { type: "base64"; media_type: "application/pdf"; data: string } }
+    | { type: "document"; title: string; source: { type: "text"; media_type: "text/plain"; data: string } }
+  > = [];
+  if (text) blocks.push({ type: "text", text });
+
+  for (const file of attachments) {
+    if (!file.data) continue;
+    if (isImageMimeType(file.mimeType)) {
+      blocks.push({
+        type: "image",
+        source: { type: "base64", media_type: file.mimeType, data: file.data },
+      });
+      continue;
+    }
+    if (isPdfMimeType(file.mimeType)) {
+      blocks.push({
+        type: "document",
+        title: file.name,
+        source: { type: "base64", media_type: "application/pdf", data: file.data },
+      });
+      continue;
+    }
+    if (isTextLikeMimeType(file.mimeType, file.name)) {
+      blocks.push({
+        type: "document",
+        title: file.name,
+        source: {
+          type: "text",
+          media_type: "text/plain",
+          data: Buffer.from(file.data, "base64").toString("utf8"),
+        },
+      });
+    }
+  }
+
+  return blocks.length <= 1 && blocks[0]?.type === "text" ? text : blocks;
 }
 
 function toSdkMcpServers(servers: McpServerEntry[]): Record<string, McpServerConfig> {
@@ -60,7 +110,8 @@ function toSdkMcpServers(servers: McpServerEntry[]): Record<string, McpServerCon
 
 export async function runAgent(options: RunOptions) {
   const { workspace, thread, turn, runtime, sessionStore, abortController, canUseTool, emit, saveSession,
-    mcpServers = [], skills = { mode: "none", skills: [] } } = options;
+    mcpServers = [], skills = { mode: "none", skills: [] },
+    attachments = turn.attachments ?? [] } = options;
   const sdkMcpServers = toSdkMcpServers(mcpServers);
   const hasMcp = Object.keys(sdkMcpServers).length > 0;
   const skillOption = skills.mode === "all" ? "all" as const
@@ -89,7 +140,10 @@ export async function runAgent(options: RunOptions) {
   async function* input(): AsyncGenerator<SDKUserMessage> {
     yield {
       type: "user",
-      message: { role: "user", content: turn.prompt },
+      message: {
+        role: "user",
+        content: buildUserContent(turn.prompt, attachments) as SDKUserMessage["message"]["content"],
+      },
       parent_tool_use_id: null,
       session_id: resume ?? "",
       uuid: turn.id as SDKUserMessage["uuid"],
@@ -118,6 +172,11 @@ export async function runAgent(options: RunOptions) {
 
   // The SDK writes JSONL before mirroring; keep its working copy temporary.
   const configDir = await mkdtemp(join(tmpdir(), "zerok-claude-"));
+  const env: NodeJS.ProcessEnv = { ...runtime.env, CLAUDE_CONFIG_DIR: configDir };
+  const effort = turn.effort === "default" ? undefined : turn.effort;
+  // Claude Code gives the environment variable precedence over the SDK option.
+  if (turn.effort === "default") env.CLAUDE_CODE_EFFORT_LEVEL = "auto";
+  else if (effort) delete env.CLAUDE_CODE_EFFORT_LEVEL;
   let messages: Query | undefined;
   try {
     messages = query({
@@ -125,13 +184,14 @@ export async function runAgent(options: RunOptions) {
       options: {
         cwd: workspace,
         resume,
-        env: { ...runtime.env, CLAUDE_CONFIG_DIR: configDir },
+        env,
         abortController,
         model: runtime.model,
         sessionStore,
         includePartialMessages: true,
         maxTurns: 30,
         thinking: { type: "adaptive" },
+        effort,
         settingSources: skills.mode === "none" ? [] : ["user", "project"],
         strictMcpConfig: true,
         ...(hasMcp ? { mcpServers: sdkMcpServers } : {}),

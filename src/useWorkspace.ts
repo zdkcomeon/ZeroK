@@ -200,7 +200,8 @@ export function useWorkspace() {
   }
 
   async function send(turn: Omit<CreateTurnRequest, "id">, accepted: () => void) {
-    if (!workspaceId || !turn.prompt || sending.current) return;
+    if (!workspaceId || sending.current) return;
+    if (!turn.prompt.trim() && !(turn.attachments?.length)) return;
     sending.current = true;
     const sourceView = viewRef.current;
     const existingId = selectedId;

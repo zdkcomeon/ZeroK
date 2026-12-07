@@ -17,13 +17,16 @@ export interface ContextUsageSegment {
   tokens: number;
 }
 
+/** 当前工作区与所选模型的上下文用量估算。 */
 export interface ContextUsageReport {
-  /** 当前估算已用 token。 */
+  /** `usedTokens` 是当前估算已用 token 数。 */
   usedTokens: number;
-  /** 假定上下文窗口上限。 */
-  windowTokens: number;
-  /** 已用百分比，0–100。 */
-  percent: number;
+  /** `windowTokens` 是所选模型在 ZeroK 中的使用窗口，单位 token；未知时为 null。 */
+  windowTokens: number | null;
+  /** `percent` 是估算已用百分比，取 0–100；窗口上限未知时为 null。 */
+  percent: number | null;
+  /** `model` 是用于查询窗口上限的模型 ID，没有选中模型时省略。 */
+  model?: string;
   /** 各分段明细，按用量从大到小之外保持稳定展示顺序。 */
   segments: ContextUsageSegment[];
   /** true 表示基于字符启发式估算，非模型官方 tokenizer。 */
@@ -56,7 +59,6 @@ export const contextUsageColors: Record<ContextUsageKind, string> = {
 export function formatTokenCount(tokens: number): string {
   const value = Math.max(0, Math.round(tokens));
   if (value < 1_000) return String(value);
-  if (value < 10_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
   if (value < 1_000_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  return `${(value / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`;
 }

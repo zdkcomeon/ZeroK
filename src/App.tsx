@@ -1,13 +1,15 @@
 import {
   Braces, ChevronRight, CircleAlert, FlaskConical, FolderOpen, Layers3, LoaderCircle,
-  PanelLeft, X,
+  PanelLeft, Settings, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import type { PromptAttachment } from "../shared/attachments";
 import { availableModes, type Mode } from "../shared/protocol";
-import { providerIsReady, type ProviderProfile } from "../shared/providers";
+import { modelThinkingEfforts, providerIsReady, type ProviderProfile } from "../shared/providers";
 import { Composer } from "./Composer";
+import { ContextDock } from "./ContextDock";
 import { SettingsPanel, type SettingsSection } from "./SettingsPanel";
-import { loadProfileFromServer } from "./profile";
+import { loadProfileFromServer, profileDisplayName, readProfileCache, subscribeProfile } from "./profile";
 import {
   defaultSidebarWidth, loadPreferencesFromServer, maxSidebarWidth, minSidebarWidth,
   normalizeSidebarWidth, readPreferences, updatePreferences,
@@ -49,12 +51,14 @@ function App() {
   const { workspace, workspaces, providers, summaries, selectedId, active, connectionError, threadError, notice, thread } = state;
   const [sidebarOpen, setSidebarOpen] = useState(() => !matchMedia(mobileQuery).matches);
   const [sidebarWidth, setSidebarWidth] = useState(() => normalizeSidebarWidth(readPreferences().sidebarWidth));
+  const [preferredEffort, setPreferredEffort] = useState(() => readPreferences().thinkingEffort);
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [panel, setPanel] = useState<"workspace" | "settings" | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [settings, setSettings] = useState<Record<string, ComposerPreference>>({});
+  const [profileName, setProfileName] = useState(() => profileDisplayName(readProfileCache()));
   const field = useRef<HTMLTextAreaElement>(null);
   const sidebarDrag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const sidebarWidthRef = useRef(sidebarWidth);
@@ -70,6 +74,8 @@ function App() {
     : providers.find(providerIsReady) ?? providers[0];
   const preferredModel = preference?.model ?? (provider?.id === lastProviderId ? lastTurn?.model : undefined);
   const model = provider && preferredModel && provider.models.includes(preferredModel) ? preferredModel : provider?.models[0] ?? "";
+  const effortOptions = modelThinkingEfforts(provider?.baseUrl, model);
+  const effort = effortOptions.includes(preferredEffort) ? preferredEffort : "default";
   const preferredMode = preference?.mode ?? lastTurn?.mode;
   const mode = preferredMode && (availableModes as readonly Mode[]).includes(preferredMode)
     ? preferredMode
@@ -84,6 +90,7 @@ function App() {
   useEffect(() => {
     void loadPreferencesFromServer().then((preferences) => {
       applySidebarWidth(preferences.sidebarWidth);
+      setPreferredEffort(readPreferences().thinkingEffort);
     }).catch(() => {
       // Keep local cache when the preferences endpoint is temporarily unavailable.
     });
@@ -91,6 +98,10 @@ function App() {
       // Keep local profile cache when the profile endpoint is temporarily unavailable.
     });
   }, []);
+
+  useEffect(() => subscribeProfile((profile) => {
+    setProfileName(profileDisplayName(profile));
+  }), []);
 
   function applySidebarWidth(width: number) {
     const next = clampSidebarWidth(width);
@@ -192,8 +203,13 @@ function App() {
     setSettings((current) => ({ ...current, [draftId]: { ...current[draftId], ...next } }));
   }
 
-  function selectProvider(id: string) {
-    if (id !== provider?.id) setPreference({ providerId: id, model: providers.find((item) => item.id === id)?.models[0] });
+  function selectProvider(id: string, nextModel?: string) {
+    if (id === provider?.id && nextModel === undefined) return;
+    const profile = providers.find((item) => item.id === id);
+    const model = nextModel && profile?.models.includes(nextModel)
+      ? nextModel
+      : profile?.models[0];
+    setPreference({ providerId: id, model });
   }
 
   function chooseProvider(next: ProviderProfile) {
@@ -202,9 +218,16 @@ function App() {
     requestAnimationFrame(() => field.current?.focus());
   }
 
-  function send() {
+  function send(attachments: PromptAttachment[] = []) {
     if (!provider) return;
-    void state.send({ prompt: draft.trim(), mode, providerId: provider.id, model }, () => {
+    void state.send({
+      prompt: draft.trim(),
+      attachments: attachments.length ? attachments : undefined,
+      mode,
+      providerId: provider.id,
+      model,
+      effort,
+    }, () => {
       setDrafts((current) => current[draftId] === draft ? { ...current, [draftId]: "" } : current);
     });
   }
@@ -213,17 +236,25 @@ function App() {
     <Composer value={draft} onChange={setDraft} onSend={send}
       providers={providers} provider={provider} setProvider={selectProvider}
       model={model} setModel={(model) => setPreference({ model })}
+      effort={effort} effortOptions={effortOptions} setEffort={(next) => {
+        setPreferredEffort(next);
+        updatePreferences({ thinkingEffort: next });
+      }}
       mode={mode} setMode={(next) => {
         setPreference({ mode: next });
         if (ownRun && (next === "review" || next === "auto" || next === "read")) {
           void state.setPermissionMode(ownRun.turnId, next).catch(() => undefined);
         }
-      }} branch={workspace?.branch}
+      }}
       workspaceId={workspace?.id} threadId={selectedId} followUp={Boolean(selectedId)} field={field}
       running={Boolean(ownRun)} stopAvailable={Boolean(ownRun?.ready)} stopping={Boolean(ownRun?.stopping)}
       disabled={Boolean((active && !ownRun) || connectionError || !workspace || !provider || !model)}
       onStop={() => { if (ownRun) void state.stop(ownRun.turnId); }} />
   );
+  const connectionTone = connectionError ? "offline" as const
+    : !workspace ? "" as const
+    : providerReady ? "online" as const
+    : "waiting" as const;
   const noticeBanner = notice && (
     <div className="notice" role="alert">
       <CircleAlert size={16} /><span>{notice}</span>
@@ -275,65 +306,112 @@ function App() {
             </button>
             {selectedId && <><ChevronRight className="crumb-arrow" size={14} /><span className="crumb-title" title={title}>{title}</span></>}
           </div>
+          <div className="topbar-actions">
+            {workspace?.branch && (
+              <span className="topbar-branch" title={`Git 分支：${workspace.branch}`}>
+                <span>{workspace.branch}</span>
+              </span>
+            )}
+            <button
+              type="button"
+              className="icon-button topbar-icon"
+              aria-label="模型提供商"
+              title={connectionLabel}
+              onClick={() => { setSettingsSection("providers"); setPanel("settings"); }}
+            >
+              <i className={`status-dot ${connectionTone}`} />
+            </button>
+            <button
+              type="button"
+              className="icon-button topbar-icon"
+              aria-label="设置"
+              title="设置"
+              onClick={() => { setSettingsSection(undefined); setPanel("settings"); }}
+            >
+              <Settings size={16} />
+            </button>
+            <button
+              type="button"
+              className="topbar-profile"
+              aria-label={`我的：${profileName}`}
+              title={profileName}
+              onClick={() => { setSettingsSection("profile"); setPanel("settings"); }}
+            >
+              <span>{profileName.slice(0, 1)}</span>
+            </button>
+          </div>
         </header>
 
-        {!selectedId ? (
-          <div className="empty-stage">
-            <div className="welcome">
-              <header className="welcome-header">
-                <h1>新建任务</h1>
-                <WorkspaceDropdown
-                  workspace={workspace}
-                  workspaces={workspaces}
-                  disabled={Boolean(connectionError)}
-                  onSelect={(id) => switchWorkspace(id, false)}
-                  onManage={() => setPanel("workspace")}
-                />
-              </header>
-              {noticeBanner}
-              {connectionError && <div className="notice" role="alert"><CircleAlert size={16} /><span>{connectionError}</span>
-                <button type="button" className="text-button" onClick={state.refresh}>重试</button></div>}
-              {composer}
-              {active && !ownRun && <p className="busy-note" role="status">另一项任务正在运行，结束后可发送。</p>}
-              <div className="ideas" role="group" aria-label="任务模板">
-                {ideas.map(({ title, icon: Icon, prompt }) => (
-                  <button key={title} className="idea" type="button" onClick={() => { setDraft(prompt); field.current?.focus(); }}>
-                    <Icon className="idea-icon" size={15} /><span>{title}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <>
-            {thread ? <Transcript thread={thread} active={ownRun} respond={state.respond}
-              onAllowSession={() => setPreference({ mode: "auto" })} /> : (
-              <div className="thread-loading">
-                {threadError ? <><CircleAlert size={22} /><p>{threadError}</p>
-                  <button type="button" className="secondary-button" onClick={newTask}>返回新建任务</button></>
-                  : <><LoaderCircle size={22} className="spin" /><p role="status">加载任务记录…</p></>}
-              </div>
-            )}
-            {thread && (
-              <div className="thread-composer">
-                <div className="thread-composer-inner">
+        <div className="main-stage">
+          <div className="main-stage-body">
+            {!selectedId ? (
+              <div className="empty-stage">
+                <div className="welcome">
+                  <header className="welcome-header">
+                    <h1>新建任务</h1>
+                    <WorkspaceDropdown
+                      workspace={workspace}
+                      workspaces={workspaces}
+                      disabled={Boolean(connectionError)}
+                      onSelect={(id) => switchWorkspace(id, false)}
+                      onManage={() => setPanel("workspace")}
+                    />
+                  </header>
                   {noticeBanner}
-                  {active && !ownRun && <p className="busy-note" role="status">另一项任务正在运行，结束后可发送。</p>}
-                  {workspace && !provider && preferredProviderId && <p className="busy-note">该任务之前使用的提供商已不可选，请重新选择。</p>}
-                  {provider && lastProviderId && provider.id !== lastProviderId && (
-                    <p className="busy-note">下一轮会将当前会话上下文发送给 {provider.name}。</p>
-                  )}
+                  {connectionError && <div className="notice" role="alert"><CircleAlert size={16} /><span>{connectionError}</span>
+                    <button type="button" className="text-button" onClick={state.refresh}>重试</button></div>}
                   {composer}
+                  {active && !ownRun && <p className="busy-note" role="status">另一项任务正在运行，结束后可发送。</p>}
+                  <div className="ideas" role="group" aria-label="任务模板">
+                    {ideas.map(({ title, icon: Icon, prompt }) => (
+                      <button key={title} className="idea" type="button" onClick={() => { setDraft(prompt); field.current?.focus(); }}>
+                        <Icon className="idea-icon" size={15} /><span>{title}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
+            ) : (
+              <>
+                {thread ? <Transcript thread={thread} active={ownRun} respond={state.respond}
+                  onAllowSession={() => setPreference({ mode: "auto" })} /> : (
+                  <div className="thread-loading">
+                    {threadError ? <><CircleAlert size={22} /><p>{threadError}</p>
+                      <button type="button" className="secondary-button" onClick={newTask}>返回新建任务</button></>
+                      : <><LoaderCircle size={22} className="spin" /><p role="status">加载任务记录…</p></>}
+                  </div>
+                )}
+                {thread && (
+                  <div className="thread-composer">
+                    <div className="thread-composer-inner">
+                      {noticeBanner}
+                      {active && !ownRun && <p className="busy-note" role="status">另一项任务正在运行，结束后可发送。</p>}
+                      {workspace && !provider && preferredProviderId && <p className="busy-note">该任务之前使用的提供商已不可选，请重新选择。</p>}
+                      {provider && lastProviderId && provider.id !== lastProviderId && (
+                        <p className="busy-note">下一轮会将当前会话上下文发送给 {provider.name}。</p>
+                      )}
+                      {composer}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
-          </>
-        )}
+          </div>
+          <ContextDock
+            workspaceName={workspace?.name}
+            workspacePath={workspace?.path}
+            branch={workspace?.branch}
+            changeSummary={workspace?.changeSummary}
+            sidebarOpen={sidebarOpen}
+            onWorkspace={() => setPanel("workspace")}
+            onToggleSidebar={() => setSidebarOpen((open) => !open)}
+          />
+        </div>
 
         <footer className="statusbar">
           <button type="button" className="connection-button" title="管理模型提供商"
             onClick={() => { setSettingsSection("providers"); setPanel("settings"); }}>
-            <i className={`status-dot ${connectionError ? "offline" : !workspace ? "" : providerReady ? "online" : "waiting"}`} />
+            <i className={`status-dot ${connectionTone}`} />
             <span>{connectionLabel}</span>
           </button>
           <span className="keyboard-help"><kbd>Enter</kbd> 发送 <span className="footer-dot">·</span> <kbd>Shift + Enter</kbd> 换行</span>

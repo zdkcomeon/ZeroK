@@ -396,7 +396,23 @@ export function Transcript({ thread, active, respond, onAllowSession }: Transcri
           const running = turn.status === "running";
           return (
             <section className="turn" key={turn.id}>
-              <div className="user-row"><div className="user-message">{turn.prompt}</div></div>
+              <div className="user-row">
+                <div className="user-message">
+                  {turn.prompt}
+                  {turn.attachments && turn.attachments.length > 0 && (
+                    <div className="user-attachments">
+                      {turn.attachments.map((item) => (
+                        <div key={item.id} className="user-attachment-chip" title={item.name}>
+                          {item.previewDataUrl ? (
+                            <img src={item.previewDataUrl} alt="" className="user-attachment-thumb" />
+                          ) : null}
+                          <span>{item.name}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
               <div className="assistant-content">
                 <TurnBody
                   turn={turn}

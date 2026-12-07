@@ -12,7 +12,7 @@ import {
   type McpConfigFile, type SkillsConfigFile,
 } from "../shared/extensions";
 import { defaultProfile, normalizeProfile, type UserProfile } from "../shared/profile";
-import type { ProviderAuth } from "../shared/providers";
+import { isContextWindowTokens, type ProviderAuth } from "../shared/providers";
 
 /** Saved provider profile without secrets. Mirrors Codex-style config.toml entries. */
 export interface ConfigProvider {
@@ -21,6 +21,8 @@ export interface ConfigProvider {
   base_url: string;
   auth: ProviderAuth;
   models: string[];
+  context_windows?: Record<string, number>;
+  context_settings?: Record<string, { window_tokens?: number; compaction_percent?: number }>;
 }
 
 export interface ZeroKConfig {
@@ -84,6 +86,7 @@ function normalizeUi(value: unknown): AppPreferences {
     fontFamily: row.font_family ?? row.fontFamily,
     fontSize: row.font_size ?? row.fontSize,
     sidebarWidth: row.sidebar_width ?? row.sidebarWidth,
+    thinkingEffort: row.thinking_effort ?? row.thinkingEffort,
   });
 }
 
@@ -106,7 +109,27 @@ function normalizeConfig(value: unknown): ZeroKConfig {
         ? row.models.filter((model): model is string => typeof model === "string").map((model) => model.trim()).filter(Boolean)
         : [];
       if (!id || !name || !baseUrl || !isProviderAuth(auth) || models.length === 0) continue;
-      providers.push({ id, name, base_url: baseUrl, auth, models });
+      const provider: ConfigProvider = { id, name, base_url: baseUrl, auth, models };
+      const limits = row.context_windows;
+      if (limits && typeof limits === "object" && !Array.isArray(limits)) {
+        const entries = Object.entries(limits).filter(([, tokens]) => isContextWindowTokens(tokens)).filter(([model]) => models.includes(model));
+        if (entries.length) provider.context_windows = Object.fromEntries(entries);
+      }
+      const settings = row.context_settings;
+      if (settings && typeof settings === "object" && !Array.isArray(settings)) {
+        const entries: NonNullable<ConfigProvider["context_settings"]> = Object.fromEntries(models.flatMap((model) => {
+          const setting: unknown = Object.hasOwn(settings, model) ? (settings as Record<string, unknown>)[model] : undefined;
+          if (!setting || typeof setting !== "object" || Array.isArray(setting)) return [];
+          const { window_tokens, compaction_percent } = setting as Record<string, unknown>;
+          const clean = {
+            ...(isContextWindowTokens(window_tokens) ? { window_tokens } : {}),
+            ...(typeof compaction_percent === "number" && Number.isInteger(compaction_percent) ? { compaction_percent } : {}),
+          };
+          return Object.keys(clean).length ? [[model, clean]] : [];
+        }));
+        if (Object.keys(entries).length) provider.context_settings = entries;
+      }
+      providers.push(provider);
     }
   }
   return {
@@ -148,18 +171,13 @@ export function writeConfig(dataRoot: string, config: ZeroKConfig) {
       font_family: config.ui.fontFamily,
       font_size: config.ui.fontSize,
       sidebar_width: config.ui.sidebarWidth,
+      thinking_effort: config.ui.thinkingEffort,
     },
     permissions: {
       allowlist: config.permissions.allowlist,
       denylist: config.permissions.denylist,
     },
-    providers: config.providers.map((provider) => ({
-      id: provider.id,
-      name: provider.name,
-      base_url: provider.base_url,
-      auth: provider.auth,
-      models: provider.models,
-    })),
+    providers: config.providers,
   });
   writeAtomic(configPath(dataRoot), `${body.trim()}\n`, 0o600);
 }
@@ -168,9 +186,15 @@ export function readUiPreferences(dataRoot: string): AppPreferences {
   return readConfig(dataRoot).ui;
 }
 
-export function writeUiPreferences(dataRoot: string, preferences: AppPreferences) {
+export function writeUiPreferences(dataRoot: string, patch: Record<string, unknown>): AppPreferences {
   const current = readConfig(dataRoot);
-  writeConfig(dataRoot, { ...current, ui: preferences });
+  const ui = normalizePreferences({
+    ...current.ui,
+    ...patch,
+    sidebarWidth: patch.sidebarWidth ?? patch.sidebar_width ?? current.ui.sidebarWidth,
+  });
+  writeConfig(dataRoot, { ...current, ui });
+  return ui;
 }
 
 export function readPermissionRules(dataRoot: string): PermissionRules {

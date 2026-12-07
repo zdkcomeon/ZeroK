@@ -5,8 +5,9 @@ import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express, { type ErrorRequestHandler, type Response } from "express";
+import { attachmentsForStorage, normalizePromptAttachments } from "../shared/attachments";
 import {
-  availableModes, deriveSessionTitle, maxPromptLength, modes, type Mode, type StreamEvent, type Turn,
+  availableModes, deriveSessionTitle, isThinkingEffort, maxPromptLength, modes, type Mode, type StreamEvent, type Turn,
 } from "../shared/protocol";
 import { runAgent, safeError } from "./agent";
 import { buildContextUsage } from "./context-usage";
@@ -14,8 +15,8 @@ import { openDatabase } from "./database";
 import { createInteractions, readDecision } from "./interactions";
 import { normalizeMcpConfig, normalizeSkillsConfig } from "../shared/extensions";
 import { normalizePermissionRules } from "../shared/permissions";
-import { normalizePreferences } from "../shared/preferences";
 import { normalizeProfile } from "../shared/profile";
+import { modelContextPolicy, modelThinkingEfforts } from "../shared/providers";
 import { discoverExternalMcp, importDiscoveredMcp } from "./mcp-discover";
 import { discoverExternalSkills, importDiscoveredSkills } from "./skills-discover";
 import { migrateProvidersFromDatabase, openProviderStore, providerRoutes, providerRuntime } from "./providers";
@@ -103,7 +104,7 @@ api.use((req, res, next) => {
   }
   next();
 });
-api.use(express.json({ limit: "1mb" }));
+api.use(express.json({ limit: "18mb" }));
 api.use("/providers", providerRoutes(providerStore));
 
 api.get("/preferences", (_req, res) => {
@@ -112,13 +113,19 @@ api.get("/preferences", (_req, res) => {
 api.put("/preferences", (req, res) => {
   const requestId = randomUUID();
   const startedAt = Date.now();
+  const body = req.body ?? {};
+  if (typeof body !== "object" || Array.isArray(body)
+    || (body.thinkingEffort !== undefined && !isThinkingEffort(body.thinkingEffort))) {
+    console.warn(`User preferences update rejected invalid parameters requestId=${requestId} elapsedMs=${Date.now() - startedAt}`);
+    res.status(400).json({ error: "偏好设置参数无效。" });
+    return;
+  }
   try {
-    const preferences = normalizePreferences(req.body);
-    writeUiPreferences(dataRoot, preferences);
-    console.info(`user_preferences.saved requestId=${requestId} theme=${preferences.theme} fontFamily=${preferences.fontFamily} fontSize=${preferences.fontSize} sidebarWidth=${preferences.sidebarWidth} elapsedMs=${Date.now() - startedAt}`);
+    const preferences = writeUiPreferences(dataRoot, body);
+    console.info(`User preferences saved requestId=${requestId} theme=${preferences.theme} fontFamily=${preferences.fontFamily} fontSize=${preferences.fontSize} sidebarWidth=${preferences.sidebarWidth} thinkingEffort=${preferences.thinkingEffort} elapsedMs=${Date.now() - startedAt}`);
     res.json(preferences);
   } catch (error) {
-    console.error(`user_preferences.save_failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
+    console.error(`User preferences save failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);
     throw error;
   }
 });
@@ -514,7 +521,7 @@ api.post("/threads/:threadId/auto-title", async (req, res) => {
   }
 });
 
-/** 会话上下文用量估算：系统提示 / 工具 / 规则 / Skills / MCP / 会话。 */
+/** 估算会话上下文用量。providerId 和 model 须同时提供，省略时使用任务最后一轮的模型。 */
 api.get("/context-usage", async (req, res) => {
   const requestId = randomUUID();
   const startedAt = Date.now();
@@ -522,6 +529,12 @@ api.get("/context-usage", async (req, res) => {
   if (!workspace) return;
   const threadId = typeof req.query.threadId === "string" ? req.query.threadId : "";
   const draft = typeof req.query.draft === "string" ? req.query.draft.slice(0, maxPromptLength) : "";
+  const { providerId: selectedProviderId, model: selectedModel } = req.query;
+  if ((selectedModel !== undefined || selectedProviderId !== undefined)
+    && (typeof selectedModel !== "string" || !selectedModel.trim() || typeof selectedProviderId !== "string" || !selectedProviderId.trim())) {
+    res.status(400).json({ error: "查询上下文用量时须同时指定提供商和模型。" });
+    return;
+  }
   try {
     let thread;
     if (threadId) {
@@ -536,17 +549,24 @@ api.get("/context-usage", async (req, res) => {
         return;
       }
     }
+    const lastTurn = thread?.turns.at(-1);
+    const providerId = typeof selectedProviderId === "string" ? selectedProviderId : lastTurn?.providerId;
+    const model = typeof selectedModel === "string" ? selectedModel : lastTurn?.model;
+    const provider = providerId ? providerStore.get(providerId) : undefined;
+    const windowTokens = provider && model && provider.models.includes(model) ? modelContextPolicy(provider, model).windowTokens : null;
     const report = buildContextUsage({
       dataRoot,
       workspaceId: workspace.id,
       workspacePath: workspace.path,
       thread: thread ? publicThread(thread) : undefined,
       draft,
+      model,
+      windowTokens,
     });
-    console.info(`context_usage.ok requestId=${requestId} workspaceId=${workspace.id} threadId=${threadId || "-"} percent=${report.percent} elapsedMs=${Date.now() - startedAt}`);
+    console.info(`Context usage request finished requestId=${requestId} workspaceId=${workspace.id} threadId=${threadId || "-"} windowTokens=${windowTokens} percent=${report.percent} elapsedMs=${Date.now() - startedAt}`);
     res.json(report);
   } catch (error) {
-    console.error(`context_usage.failed requestId=${requestId} workspaceId=${workspace.id} elapsedMs=${Date.now() - startedAt}`, error);
+    console.error(`Context usage request failed requestId=${requestId} workspaceId=${workspace.id} elapsedMs=${Date.now() - startedAt}`, error);
     throw error;
   }
 });
@@ -562,15 +582,21 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   if (!workspace) return;
   const { threadId } = req.params;
   const body = req.body ?? {};
-  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  const promptRaw = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  const attachments = normalizePromptAttachments(body.attachments, { requireData: true });
+  const effort: unknown = body.effort;
   if (!uuidPattern.test(threadId)
     || typeof body.id !== "string" || !uuidPattern.test(body.id)
-    || !prompt || prompt.length > maxPromptLength
+    || attachments === null
+    || promptRaw.length > maxPromptLength
+    || (!promptRaw && attachments.length === 0)
     || typeof body.mode !== "string" || !Object.hasOwn(modes, body.mode)
-    || !availableModes.includes(body.mode as (typeof availableModes)[number])) {
-    res.status(400).json({ error: "任务参数无效，请检查输入后重试。" });
+    || !availableModes.includes(body.mode as (typeof availableModes)[number])
+    || (effort !== undefined && !isThinkingEffort(effort))) {
+    res.status(400).json({ error: "任务参数无效，请检查输入与附件后重试。" });
     return;
   }
+  const prompt = promptRaw || (attachments.length ? "请查看附件。" : "");
   const taskLog = `workspaceId=${workspace.id} threadId=${threadId} turnId=${body.id}`;
   const workspaceStartedAt = Date.now();
   console.info(`Task workspace validation started ${taskLog}`);
@@ -608,11 +634,18 @@ api.post("/threads/:threadId/turns", async (req, res) => {
     return;
   }
   const model = body.model;
+  if (effort !== undefined && !modelThinkingEfforts(provider.baseUrl, model).includes(effort)) {
+    console.warn(`Task rejected an unsupported model effort ${taskLog} providerId=${providerId} model=${model} effort=${effort}`);
+    res.status(400).json({ error: "当前模型不支持这个思考档位，请重新选择。" });
+    return;
+  }
   const runtime = providerRuntime(provider, model);
   const now = Date.now();
+  const storedAttachments = attachmentsForStorage(attachments);
   const turn: Turn = {
-    id: body.id, prompt, model, mode, providerId, providerName: provider.name,
+    id: body.id, prompt, model, effort, mode, providerId, providerName: provider.name,
     startedAt: now, status: "running", parts: [],
+    ...(storedAttachments.length ? { attachments: storedAttachments } : {}),
   };
   const thread: StoredThread = {
     id: threadId,
@@ -655,7 +688,7 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   res.flushHeaders();
   emit({ type: "start", thread: publicThread(thread) });
   const heartbeat = setInterval(() => emit({ type: "ping" }), 15_000);
-  console.info(`Task started its agent run ${taskLog} mode=${turn.mode} promptLength=${prompt.length} elapsedMs=${Date.now() - now}`);
+  console.info(`Task started its agent run ${taskLog} mode=${turn.mode} effort=${effort ?? "unspecified"} promptLength=${prompt.length} attachmentCount=${attachments.length} elapsedMs=${Date.now() - now}`);
   try {
     await runAgent({
       workspace: workspace.path,
@@ -669,6 +702,7 @@ api.post("/threads/:threadId/turns", async (req, res) => {
       canUseTool: interactions.canUseTool,
       mcpServers: readMcpConfig(dataRoot).servers,
       skills: readSkillsConfig(dataRoot),
+      attachments,
     });
   } catch (error) {
     turn.status = "error";

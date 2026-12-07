@@ -10,7 +10,10 @@ import { get } from "./api";
 interface Props {
   workspaceId: string;
   threadId?: string | null;
+  providerId?: string;
+  model: string;
   draft: string;
+  running: boolean;
 }
 
 function ringStyle(percent: number) {
@@ -22,13 +25,12 @@ function ringStyle(percent: number) {
   };
 }
 
-export function ContextUsageButton({ workspaceId, threadId, draft }: Props) {
+export function ContextUsageButton({ workspaceId, threadId, providerId, model, draft, running }: Props) {
   const panelId = useId();
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [report, setReport] = useState<ContextUsageReport | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -49,29 +51,32 @@ export function ContextUsageButton({ workspaceId, threadId, draft }: Props) {
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      if (open) setLoading(true);
       setError("");
       const params = new URLSearchParams({ workspaceId });
       if (threadId) params.set("threadId", threadId);
+      if (providerId && model) {
+        params.set("providerId", providerId);
+        params.set("model", model);
+      }
       if (draft.trim()) params.set("draft", draft.trim().slice(0, 8_000));
       void get<ContextUsageReport>(`/context-usage?${params}`, controller.signal)
         .then((next) => {
-          setReport(next);
-          setLoading(false);
+          if (!controller.signal.aborted) setReport(next);
         })
         .catch((failure) => {
           if (controller.signal.aborted) return;
           if (open) setError(failure instanceof Error ? failure.message : "无法加载上下文用量。");
-          setLoading(false);
         });
     }, open ? 120 : 450);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [open, workspaceId, threadId, draft]);
+  }, [open, workspaceId, threadId, providerId, model, draft, running]);
 
-  const percent = report?.percent ?? 0;
+  const windowTokens = report?.windowTokens;
+  const percent = report?.percent;
+  const knownWindow = windowTokens != null && percent != null;
 
   return (
     <div className="context-usage" ref={root}>
@@ -81,10 +86,10 @@ export function ContextUsageButton({ workspaceId, threadId, draft }: Props) {
         aria-label="查看会话上下文用量"
         aria-expanded={open}
         aria-controls={panelId}
-        title="上下文用量"
+        title={report && !knownWindow ? "上下文用量（上限未知）" : "上下文用量"}
         onClick={() => setOpen((current) => !current)}
       >
-        <span className="context-usage-ring" style={ringStyle(percent)} aria-hidden="true">
+        <span className="context-usage-ring" style={ringStyle(percent ?? 0)} aria-hidden="true">
           <span className="context-usage-ring-hole" />
         </span>
       </button>
@@ -97,28 +102,27 @@ export function ContextUsageButton({ workspaceId, threadId, draft }: Props) {
               <Minus size={14} />
             </button>
           </div>
-          {loading && !report && <p className="context-usage-status">正在估算…</p>}
+          {!report && !error && <p className="context-usage-status">正在估算…</p>}
           {error && <p className="context-usage-status is-error" role="alert">{error}</p>}
           {report && (
             <>
               <div className="context-usage-summary">
-                <span>已用 {report.percent}%</span>
-                <span>~{formatTokenCount(report.usedTokens)} / {formatTokenCount(report.windowTokens)} Tokens</span>
+                <span>{knownWindow ? `已用 ${percent}%` : "上下文上限未知"}</span>
+                <span title={knownWindow ? `${windowTokens.toLocaleString()} Tokens` : undefined}>
+                  ~{formatTokenCount(report.usedTokens)}{knownWindow && ` / ${formatTokenCount(windowTokens)}`} Tokens
+                </span>
               </div>
-              <div className="context-usage-bar" aria-hidden="true">
-                {report.segments.map((segment) => {
-                  const width = report.usedTokens > 0
-                    ? Math.max(segment.tokens > 0 ? 1.2 : 0, (segment.tokens / report.windowTokens) * 100)
-                    : 0;
-                  return (
+              {knownWindow && (
+                <div className="context-usage-bar" aria-hidden="true">
+                  {report.segments.map((segment) => (
                     <span
                       key={segment.kind}
-                      style={{ width: `${width}%`, background: contextUsageColors[segment.kind] }}
+                      style={{ width: `${(segment.tokens / windowTokens) * 100}%`, background: contextUsageColors[segment.kind] }}
                       title={`${segment.label} · ${formatTokenCount(segment.tokens)}`}
                     />
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+              )}
               <ul className="context-usage-list">
                 {report.segments.map((segment) => (
                   <li key={segment.kind}>
