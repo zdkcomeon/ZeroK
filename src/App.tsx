@@ -31,16 +31,19 @@ function clampSidebarWidth(width: number) {
 const ideas = [
   {
     title: "了解项目",
+    hint: "结构、技术栈、怎么跑",
     icon: Layers3,
     prompt: "请浏览这个项目，介绍它的主要用途、技术栈和目录结构。说明从哪里开始阅读，以及如何在本地运行。",
   },
   {
     title: "检查代码",
+    hint: "优先找可能出错的边界",
     icon: Braces,
     prompt: "请检查当前项目的核心代码，优先找出可能导致错误的逻辑或边界情况。按影响排序，注明文件位置并建议如何修复，先不要修改文件。",
   },
   {
     title: "添加测试",
+    hint: "补一处还没覆盖的逻辑",
     icon: FlaskConical,
     prompt: "请检查项目现有的测试，找到一处重要但未覆盖的逻辑，按仓库现有风格补充测试，并告诉我如何运行它。",
   },
@@ -348,14 +351,17 @@ function App() {
               <div className="empty-stage">
                 <div className="welcome">
                   <header className="welcome-header">
-                    <h1>新建任务</h1>
-                    <WorkspaceDropdown
-                      workspace={workspace}
-                      workspaces={workspaces}
-                      disabled={Boolean(connectionError)}
-                      onSelect={(id) => switchWorkspace(id, false)}
-                      onManage={() => setPanel("workspace")}
-                    />
+                    <div className="welcome-title-row">
+                      <h1>新建任务</h1>
+                      <WorkspaceDropdown
+                        workspace={workspace}
+                        workspaces={workspaces}
+                        disabled={Boolean(connectionError)}
+                        onSelect={(id) => switchWorkspace(id, false)}
+                        onManage={() => setPanel("workspace")}
+                      />
+                    </div>
+                    <p className="welcome-lead">描述想做的事，或从下面选一个起点。</p>
                   </header>
                   {noticeBanner}
                   {connectionError && <div className="notice" role="alert"><CircleAlert size={16} /><span>{connectionError}</span>
@@ -363,9 +369,13 @@ function App() {
                   {composer}
                   {active && !ownRun && <p className="busy-note" role="status">另一项任务正在运行，结束后可发送。</p>}
                   <div className="ideas" role="group" aria-label="任务模板">
-                    {ideas.map(({ title, icon: Icon, prompt }) => (
+                    {ideas.map(({ title, hint, icon: Icon, prompt }) => (
                       <button key={title} className="idea" type="button" onClick={() => { setDraft(prompt); field.current?.focus(); }}>
-                        <Icon className="idea-icon" size={15} /><span>{title}</span>
+                        <span className="idea-icon" aria-hidden="true"><Icon size={15} /></span>
+                        <span className="idea-copy">
+                          <strong>{title}</strong>
+                          <span>{hint}</span>
+                        </span>
                       </button>
                     ))}
                   </div>

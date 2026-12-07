@@ -11,6 +11,9 @@
           ? prefs.theme
           : (localStorage.getItem("zerok.theme") || "system");
         document.documentElement.dataset.theme = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+        if (window.zerok && window.zerok.desktop && /Mac/.test(navigator.userAgent)) {
+          document.documentElement.classList.add("zerok-mac");
+        }
         if (prefs && prefs.fontFamily) document.documentElement.dataset.fontFamily = prefs.fontFamily;
         if (prefs && prefs.fontSize) document.documentElement.dataset.fontSize = prefs.fontSize;
       } catch {

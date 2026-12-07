@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron";
 
 const electronDir = dirname(fileURLToPath(import.meta.url));
 const appRoot = app.isPackaged ? app.getAppPath() : join(electronDir, "..");
@@ -17,6 +17,32 @@ let mainWindow;
 let serverProcess;
 let serverPort;
 let isQuitting = false;
+const darkWindowBackground = "#0e0e0e";
+const lightWindowBackground = "#ffffff";
+
+function readSavedTheme() {
+  try {
+    const text = readFileSync(join(app.getPath("userData"), "data", ".zerok", "config.toml"), "utf8");
+    const match = text.match(/^\s*theme\s*=\s*"?(dark|light|system)"?\s*$/m);
+    return match?.[1] ?? "system";
+  } catch {
+    return "system";
+  }
+}
+
+function appearanceIsDark(theme = nativeTheme.themeSource) {
+  if (theme === "dark") return true;
+  if (theme === "light") return false;
+  return nativeTheme.shouldUseDarkColors;
+}
+
+function applyWindowAppearance(theme) {
+  const next = theme === "dark" || theme === "light" || theme === "system" ? theme : "system";
+  nativeTheme.themeSource = next;
+  const color = appearanceIsDark(next) ? darkWindowBackground : lightWindowBackground;
+  mainWindow?.setBackgroundColor(color);
+  return color;
+}
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -128,6 +154,8 @@ function stopServer() {
 }
 
 function createWindow(port) {
+  const theme = readSavedTheme();
+  nativeTheme.themeSource = theme === "dark" || theme === "light" ? theme : "system";
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -135,6 +163,11 @@ function createWindow(port) {
     minHeight: 640,
     title: "ZeroK",
     show: false,
+    backgroundColor: appearanceIsDark(theme) ? darkWindowBackground : lightWindowBackground,
+    ...(process.platform === "darwin" ? {
+      titleBarStyle: "hiddenInset",
+      trafficLightPosition: { x: 14, y: 14 },
+    } : {}),
     ...(appIcon ? { icon: appIcon } : {}),
     webPreferences: {
       preload: join(electronDir, "preload.cjs"),
@@ -145,6 +178,8 @@ function createWindow(port) {
   });
 
   mainWindow.once("ready-to-show", () => mainWindow?.show());
+  mainWindow.on("enter-full-screen", () => mainWindow?.webContents.send("zerok:fullscreen", true));
+  mainWindow.on("leave-full-screen", () => mainWindow?.webContents.send("zerok:fullscreen", false));
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
@@ -170,6 +205,11 @@ async function boot() {
   await app.whenReady();
   app.setName("ZeroK");
   if (pngIcon && process.platform === "darwin") app.dock?.setIcon(pngIcon);
+
+  ipcMain.on("zerok:set-appearance", (_event, theme) => {
+    if (theme !== "dark" && theme !== "light" && theme !== "system") return;
+    applyWindowAppearance(theme);
+  });
 
   ipcMain.handle("zerok:choose-directory", async () => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined, {

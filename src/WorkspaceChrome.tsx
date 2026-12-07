@@ -501,7 +501,8 @@ export function Sidebar(props: SidebarProps) {
           <PanelLeft size={17} />
         </button>
       </div>
-      <button className="new-task" type="button" onClick={onNew}>
+      <button className={`new-task${!selectedId ? " is-current" : ""}`} type="button"
+        aria-current={selectedId ? undefined : "page"} onClick={onNew}>
         <Plus size={18} /><span>新建任务</span><kbd>⌥ N</kbd>
       </button>
       <nav className="side-nav" aria-label="工作台">

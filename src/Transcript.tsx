@@ -1,7 +1,7 @@
 import {
   CircleAlert, ChevronDown, FileCode2, LoaderCircle, MessageCircleQuestion, ShieldAlert, Terminal,
 } from "lucide-react";
-import { isValidElement, memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { isValidElement, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -77,7 +77,7 @@ function summarizeTools(tools: ToolPart[]) {
   if (edits) bits.push(`已编辑 ${edits} 个文件`);
   if (commands) bits.push(`运行了 ${commands} 个命令`);
   if (others) bits.push(`${others} 个工具`);
-  return bits.join(", ") || `调用了 ${tools.length} 个工具`;
+  return bits.join(" · ") || `调用了 ${tools.length} 个工具`;
 }
 
 const ToolActivity = memo(function ToolActivity({ tool }: { tool: ToolPart }) {
@@ -102,18 +102,19 @@ const ToolActivity = memo(function ToolActivity({ tool }: { tool: ToolPart }) {
 });
 
 const ThinkingRow = memo(function ThinkingRow({
-  parts, openDefault,
+  parts, openDefault, live,
 }: {
   parts: ThinkingPart[];
   openDefault: boolean;
+  live: boolean;
 }) {
   const text = parts.map((part) => part.text.trim()).filter(Boolean).join("\n\n");
   if (!text) return null;
   const duration = formatDuration(parts.reduce((sum, part) => sum + (part.elapsedMs ?? 0), 0) || undefined);
   return (
-    <details className="trail-row trail-thinking" {...(openDefault ? { open: true } : {})}>
+    <details className={`trail-row trail-thinking${live ? " is-live" : ""}`} {...(openDefault ? { open: true } : {})}>
       <summary>
-        <span>{duration ? `思考了 ${duration}` : "思考过程"}</span>
+        <span>{duration ? `思考了 ${duration}` : live ? "正在思考" : "思考过程"}</span>
         <ChevronDown className="trail-chevron" size={13} />
       </summary>
       <div className="trail-thinking-body">{text}</div>
@@ -122,15 +123,16 @@ const ThinkingRow = memo(function ThinkingRow({
 });
 
 const ToolsRow = memo(function ToolsRow({
-  tools, openDefault,
+  tools, openDefault, live,
 }: {
   tools: ToolPart[];
   openDefault: boolean;
+  live: boolean;
 }) {
   if (!tools.length) return null;
   const running = tools.some((tool) => tool.status === "running");
   return (
-    <details className="trail-row trail-tools" {...(openDefault || running ? { open: true } : {})}>
+    <details className={`trail-row trail-tools${live || running ? " is-live" : ""}`} {...(openDefault || running ? { open: true } : {})}>
       <summary>
         <span>{summarizeTools(tools)}</span>
         {running && <LoaderCircle size={12} className="spin trail-spin" />}
@@ -181,9 +183,9 @@ function splitProcessAndAnswer(chunks: RenderChunk[]) {
   };
 }
 
-function renderTrailChunk(chunk: RenderChunk, openDefault: boolean) {
+function renderTrailChunk(chunk: RenderChunk, openDefault: boolean, live: boolean) {
   if (chunk.type === "text") {
-    return <div key={chunk.part.id} className="trail-note">{chunk.part.text}</div>;
+    return <div key={chunk.part.id} className={`trail-note${live ? " is-live" : ""}`}>{chunk.part.text}</div>;
   }
   if (chunk.type === "thinking") {
     return (
@@ -191,6 +193,7 @@ function renderTrailChunk(chunk: RenderChunk, openDefault: boolean) {
         key={`thinking-${chunk.parts[0].id}`}
         parts={chunk.parts}
         openDefault={openDefault}
+        live={live}
       />
     );
   }
@@ -199,28 +202,49 @@ function renderTrailChunk(chunk: RenderChunk, openDefault: boolean) {
       key={`work-${chunk.parts[0].id}`}
       tools={chunk.parts}
       openDefault={openDefault}
+      live={live}
     />
   );
 }
 
+function useLiveElapsed(startedAt: number | undefined, running: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running || startedAt === undefined) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running, startedAt]);
+  if (!running || startedAt === undefined) return undefined;
+  return Math.max(0, now - startedAt);
+}
+
 /** Cursor 风格：已工作一行收起，展开后是思考 / 工具摘要时间线。 */
 const ProcessTrail = memo(function ProcessTrail({
-  chunks, elapsedMs, running,
+  chunks, elapsedMs, startedAt, running,
 }: {
   chunks: RenderChunk[];
   elapsedMs?: number;
+  startedAt?: number;
   running: boolean;
 }) {
+  const liveElapsed = useLiveElapsed(startedAt, running);
   if (!chunks.length) return null;
-  const duration = formatDuration(elapsedMs);
+  const duration = formatDuration(running ? liveElapsed : elapsedMs);
+  const steps = chunks.length;
   return (
-    <details className="trail-work" {...(running ? { open: true } : {})}>
+    <details className={`trail-work${running ? " is-running" : ""}`} {...(running ? { open: true } : {})}>
       <summary>
-        <span>{duration ? `已工作 用时 ${duration}` : running ? "工作中…" : "已工作"}</span>
+        <span className="trail-work-label">
+          {running && <LoaderCircle size={13} className="spin" />}
+          <span>{running ? "工作中" : duration ? `已工作 用时 ${duration}` : "已工作"}</span>
+          {running && duration && <span className="trail-work-meta">{duration}</span>}
+          {running && steps > 0 && <span className="trail-work-meta">{steps} 步</span>}
+        </span>
         <ChevronDown className="trail-chevron" size={14} />
       </summary>
       <div className="trail-work-body">
-        {chunks.map((chunk, index) => renderTrailChunk(chunk, running && index === chunks.length - 1))}
+        {chunks.map((chunk, index) => renderTrailChunk(chunk, running && index === chunks.length - 1, running && index === chunks.length - 1))}
       </div>
     </details>
   );
@@ -331,6 +355,9 @@ function TurnBody({
   onAllowSession?: () => void;
 }) {
   const { process, answer } = splitProcessAndAnswer(groupParts(turn.parts));
+  const toolsRunning = process.some((chunk) => (
+    chunk.type === "tools" && chunk.parts.some((tool) => tool.status === "running")
+  ));
   return (
     <>
       {!running && (
@@ -348,14 +375,14 @@ function TurnBody({
           {turn.costUsd !== undefined && turn.costUsd > 0 && <span>${turn.costUsd.toFixed(4)}</span>}
         </div>
       )}
-      <ProcessTrail chunks={process} elapsedMs={turn.elapsedMs} running={running} />
+      <ProcessTrail chunks={process} elapsedMs={turn.elapsedMs} startedAt={turn.startedAt} running={running} />
       {answer.map((chunk) => chunk.type === "text"
         ? <MarkdownText key={chunk.part.id} text={chunk.part.text} />
         : null)}
       {interactions.map((interaction) => (
         <InteractionCard key={interaction.id} interaction={interaction} respond={respond} onAllowSession={onAllowSession} />
       ))}
-      {running && interactions.length === 0 && (
+      {running && interactions.length === 0 && !toolsRunning && (
         <div className="working" role="status">
           <LoaderCircle size={15} className="spin" />
           {turn.parts.some((part) => part.kind === "thinking" && !part.text.trim()) ? "正在思考…"
