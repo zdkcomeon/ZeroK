@@ -334,7 +334,14 @@ export function SettingsPanel({
   const active = navItems.find((item) => item.id === section) ?? navItems[0];
 
   return (
-    <div className="settings-page" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div className="settings-scrim" onMouseDown={close}>
+      <div
+        className="settings-page"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
       <aside className="settings-nav">
         <div className="settings-nav-top">
           <button type="button" className="icon-button settings-close" aria-label="关闭设置" onClick={close}>
@@ -378,8 +385,13 @@ export function SettingsPanel({
       </aside>
 
       <main className="settings-main">
+        <div className="settings-crumb">
+          <span>设置</span>
+          <span aria-hidden="true">/</span>
+          <strong id="settings-title">{active.label}</strong>
+        </div>
         <header className="settings-main-header">
-          <h2 id="settings-title">{active.label}</h2>
+          <h2>{active.label}</h2>
           <p>
             {section === "profile" && "自定义昵称和头像，显示在侧栏「我的」里。"}
             {section === "appearance" && "调整主题与文字显示。"}
@@ -693,6 +705,7 @@ export function SettingsPanel({
         {section === "mcp" && <McpSettingsSection />}
         {section === "skills" && <SkillsSettingsSection />}
       </main>
+      </div>
     </div>
   );
 }

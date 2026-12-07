@@ -1,6 +1,6 @@
 import {
   Braces, ChevronRight, CircleAlert, FlaskConical, FolderOpen, Layers3, LoaderCircle,
-  PanelLeft, Settings, X,
+  PanelLeft, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { PromptAttachment } from "../shared/attachments";
@@ -9,7 +9,7 @@ import { modelThinkingEfforts, providerIsReady, type ProviderProfile } from "../
 import { Composer } from "./Composer";
 import { ContextDock } from "./ContextDock";
 import { SettingsPanel, type SettingsSection } from "./SettingsPanel";
-import { loadProfileFromServer, profileDisplayName, readProfileCache, subscribeProfile } from "./profile";
+import { loadProfileFromServer } from "./profile";
 import {
   defaultSidebarWidth, loadPreferencesFromServer, maxSidebarWidth, minSidebarWidth,
   normalizeSidebarWidth, readPreferences, updatePreferences,
@@ -61,7 +61,6 @@ function App() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [settings, setSettings] = useState<Record<string, ComposerPreference>>({});
-  const [profileName, setProfileName] = useState(() => profileDisplayName(readProfileCache()));
   const field = useRef<HTMLTextAreaElement>(null);
   const sidebarDrag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const sidebarWidthRef = useRef(sidebarWidth);
@@ -101,10 +100,6 @@ function App() {
       // Keep local profile cache when the profile endpoint is temporarily unavailable.
     });
   }, []);
-
-  useEffect(() => subscribeProfile((profile) => {
-    setProfileName(profileDisplayName(profile));
-  }), []);
 
   function applySidebarWidth(width: number) {
     const next = clampSidebarWidth(width);
@@ -315,33 +310,6 @@ function App() {
                 <span>{workspace.branch}</span>
               </span>
             )}
-            <button
-              type="button"
-              className="icon-button topbar-icon"
-              aria-label="模型提供商"
-              title={connectionLabel}
-              onClick={() => { setSettingsSection("providers"); setPanel("settings"); }}
-            >
-              <i className={`status-dot ${connectionTone}`} />
-            </button>
-            <button
-              type="button"
-              className="icon-button topbar-icon"
-              aria-label="设置"
-              title="设置"
-              onClick={() => { setSettingsSection(undefined); setPanel("settings"); }}
-            >
-              <Settings size={16} />
-            </button>
-            <button
-              type="button"
-              className="topbar-profile"
-              aria-label={`我的：${profileName}`}
-              title={profileName}
-              onClick={() => { setSettingsSection("profile"); setPanel("settings"); }}
-            >
-              <span>{profileName.slice(0, 1)}</span>
-            </button>
           </div>
         </header>
 

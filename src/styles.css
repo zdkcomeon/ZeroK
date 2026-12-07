@@ -81,8 +81,7 @@ code, kbd, pre { font-family: var(--mono); }
   overflow: hidden;
 }
 html.zerok-mac .shell { padding-top: 38px; }
-html.zerok-mac .shell::before,
-html.zerok-mac .settings-page::before {
+html.zerok-mac .shell::before {
   content: "";
   position: absolute;
   z-index: 2;
@@ -92,18 +91,17 @@ html.zerok-mac .settings-page::before {
   height: 38px;
   -webkit-app-region: drag;
 }
-html.zerok-mac .settings-page,
+html.zerok-mac .settings-scrim { top: 38px; }
 html.zerok-mac .workspace-dialog { padding-top: 38px; }
 html.zerok-mac button,
 html.zerok-mac input,
 html.zerok-mac textarea,
 html.zerok-mac select,
 html.zerok-mac a { -webkit-app-region: no-drag; }
-html.zerok-mac.zerok-fullscreen .shell,
-html.zerok-mac.zerok-fullscreen .settings-page,
+html.zerok-mac.zerok-fullscreen .shell { padding-top: 0; }
+html.zerok-mac.zerok-fullscreen .shell::before { display: none; }
+html.zerok-mac.zerok-fullscreen .settings-scrim { top: 0; }
 html.zerok-mac.zerok-fullscreen .workspace-dialog { padding-top: 0; }
-html.zerok-mac.zerok-fullscreen .shell::before,
-html.zerok-mac.zerok-fullscreen .settings-page::before { display: none; }
 
 .sidebar {
   width: var(--sidebar-width, 248px);
@@ -493,18 +491,28 @@ html.zerok-mac.zerok-fullscreen .settings-page::before { display: none; }
 :root[data-theme="dark"] .account-popover { box-shadow: 0 16px 40px #00000088; }
 .sidebar-scrim { display: none; }
 
-.settings-page {
+.settings-scrim {
   position: fixed;
   inset: 0;
   z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 28px;
+  background: #00000066;
+}
+.settings-page {
+  position: relative;
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  width: 100%;
-  height: 100%;
-  max-height: 100%;
+  grid-template-columns: 220px minmax(0, 1fr);
+  width: min(1040px, 100%);
+  height: min(720px, 100%);
   overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
   background: var(--surface);
   color: var(--text);
+  box-shadow: 0 24px 80px #00000073;
 }
 .settings-nav {
   display: flex;
@@ -581,20 +589,51 @@ html.zerok-mac.zerok-fullscreen .settings-page::before { display: none; }
   font-size: 12px;
 }
 .settings-main {
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 28px 36px 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0 0 28px;
+  scrollbar-width: none;
+}
+.settings-main::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+.settings-crumb {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--quiet);
+  font-size: 13px;
+}
+.settings-crumb strong { color: var(--text); font-weight: 600; }
+.settings-main-header,
+.settings-block {
+  width: auto;
+  max-width: none;
+  margin-inline: 24px;
 }
 .settings-main-header {
-  max-width: 760px;
-  margin-bottom: 28px;
+  margin-top: 20px;
+  margin-bottom: 16px;
 }
 .settings-main-header h2 {
   margin: 0;
-  font-size: 28px;
+  font-size: 22px;
   font-weight: 650;
-  letter-spacing: -.02em;
+  letter-spacing: -.03em;
 }
 .settings-main-header p {
   margin: 8px 0 0;
@@ -602,7 +641,9 @@ html.zerok-mac.zerok-fullscreen .settings-page::before { display: none; }
   font-size: 14px;
 }
 .settings-block {
-  max-width: 760px;
+  width: auto;
+  max-width: none;
+  margin-inline: 24px;
 }
 .settings-block h3 {
   margin: 0 0 8px;
@@ -744,7 +785,7 @@ html.zerok-mac.zerok-fullscreen .settings-page::before { display: none; }
   font-size: calc(14px * var(--text-scale));
   line-height: 1.5;
 }
-.settings-archived { max-width: 860px; }
+.settings-archived { width: auto; max-width: none; }
 .archived-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1123,7 +1164,13 @@ html.zerok-mac.zerok-fullscreen .settings-page::before { display: none; }
 }
 
 @media (max-width: 820px) {
-  .settings-page { grid-template-columns: 1fr; }
+  .settings-scrim { padding: 12px; }
+  .settings-page {
+    width: 100%;
+    height: 100%;
+    grid-template-columns: 1fr;
+    border-radius: 12px;
+  }
   .settings-nav {
     border-right: 0;
     border-bottom: 1px solid var(--line);
@@ -1202,30 +1249,6 @@ html.zerok-mac.zerok-fullscreen .settings-page::before { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.topbar-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-}
-.topbar-icon .status-dot {
-  width: 8px;
-  height: 8px;
-}
-.topbar-profile {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-left: 2px;
-  border: 1px solid var(--control-line);
-  border-radius: 999px;
-  background: var(--panel);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 650;
-  cursor: pointer;
-}
-.topbar-profile:hover { background: var(--hover); }
 .main-stage {
   flex: 1;
   min-height: 0;
@@ -1357,6 +1380,7 @@ button.context-card-row:hover:not(.is-static) { background: color-mix(in srgb, v
   cursor: pointer;
 }
 .context-dock-toggle:hover { background: #ffffff12; color: #d0d0d0; }
+:root[data-theme="dark"] .settings-page { box-shadow: 0 28px 80px #000000b8; }
 :root[data-theme="dark"] .context-card {
   background: #1a1a1a;
   border-color: #2c2c2c;
@@ -2623,7 +2647,7 @@ button.connection-button:hover { background: var(--hover); }
 .directory-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .directory-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 
-.settings-providers { max-width: 640px; }
+.settings-providers { width: auto; max-width: none; }
 .settings-providers .provider-list {
   display: grid;
   gap: 5px;
@@ -2855,10 +2879,6 @@ button.connection-button:hover { background: var(--hover); }
 :root[data-theme="dark"] .command-palette-icon { background: #2a2a2a; color: #cfcfcf; }
 :root[data-theme="dark"] .command-palette-icon.kind-action { color: #b7aef0; }
 :root[data-theme="dark"] .command-palette-icon.kind-mention { color: #8fd6bc; }
-:root[data-theme="dark"] .topbar-profile {
-  background: #222;
-  border-color: #3a3a3a;
-}
 :root[data-theme="dark"] .statusbar { background: var(--surface); border-top-color: transparent; }
 :root[data-theme="dark"] .user-message { background: #2a2a2a; color: #f3f3f3; }
 :root[data-theme="dark"] .markdown :not(pre) > code { color: #f3f3f3; background: #2a2a2a; }
