@@ -190,7 +190,18 @@ function App() {
       }
     };
     window.addEventListener("keydown", onShortcut);
-    return () => window.removeEventListener("keydown", onShortcut);
+    const unsubscribeMenu = window.zerok?.onMenuAction?.((action) => {
+      if (action === "settings") {
+        setSettingsSection(undefined);
+        setPanel("settings");
+      } else if (action === "new-task" && !panel) newTask();
+      else if (action === "search" && !panel) openSearch();
+      else if (action === "toggle-sidebar") setSidebarOpen((open) => !open);
+    });
+    return () => {
+      window.removeEventListener("keydown", onShortcut);
+      unsubscribeMenu?.();
+    };
   }, [searchOpen, panel, workspace?.id]);
 
   function setDraft(value: string) {
@@ -310,6 +321,11 @@ function App() {
                 <span>{workspace.branch}</span>
               </span>
             )}
+            <button type="button" className="connection-button" title="管理模型提供商"
+              onClick={() => { setSettingsSection("providers"); setPanel("settings"); }}>
+              <i className={`status-dot ${connectionTone}`} />
+              <span>{connectionLabel}</span>
+            </button>
           </div>
         </header>
 
@@ -335,11 +351,15 @@ function App() {
                   {connectionError && <div className="notice" role="alert"><CircleAlert size={16} /><span>{connectionError}</span>
                     <button type="button" className="text-button" onClick={state.refresh}>重试</button></div>}
                   {composer}
+                  <p className="welcome-hint"><kbd>Enter</kbd> 发送 <span aria-hidden="true">·</span> <kbd>Shift + Enter</kbd> 换行</p>
                   {active && !ownRun && <p className="busy-note" role="status">另一项任务正在运行，结束后可发送。</p>}
                   <div className="ideas" role="group" aria-label="任务模板">
+                    <div className="ideas-heading">
+                      <span>从这里开始</span>
+                    </div>
                     {ideas.map(({ title, hint, icon: Icon, prompt }) => (
                       <button key={title} className="idea" type="button" onClick={() => { setDraft(prompt); field.current?.focus(); }}>
-                        <span className="idea-icon" aria-hidden="true"><Icon size={15} /></span>
+                        <span className="idea-icon" aria-hidden="true"><Icon size={16} strokeWidth={1.6} /></span>
                         <span className="idea-copy">
                           <strong>{title}</strong>
                           <span>{hint}</span>
@@ -385,15 +405,6 @@ function App() {
             onToggleSidebar={() => setSidebarOpen((open) => !open)}
           />
         </div>
-
-        <footer className="statusbar">
-          <button type="button" className="connection-button" title="管理模型提供商"
-            onClick={() => { setSettingsSection("providers"); setPanel("settings"); }}>
-            <i className={`status-dot ${connectionTone}`} />
-            <span>{connectionLabel}</span>
-          </button>
-          <span className="keyboard-help"><kbd>Enter</kbd> 发送 <span className="footer-dot">·</span> <kbd>Shift + Enter</kbd> 换行</span>
-        </footer>
       </main>
       <WorkspaceDialog open={panel === "workspace"} close={() => setPanel((current) => current === "workspace" ? null : current)}
         workspace={workspace} workspaces={workspaces} error={connectionError} refresh={state.refresh} selectWorkspace={(id) => switchWorkspace(id)}

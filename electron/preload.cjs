@@ -10,4 +10,9 @@ contextBridge.exposeInMainWorld("zerok", {
     ipcRenderer.on("zerok:fullscreen", listener);
     return () => ipcRenderer.removeListener("zerok:fullscreen", listener);
   },
+  onMenuAction: (callback) => {
+    const listener = (_event, action) => callback(String(action));
+    ipcRenderer.on("zerok:menu", listener);
+    return () => ipcRenderer.removeListener("zerok:menu", listener);
+  },
 });

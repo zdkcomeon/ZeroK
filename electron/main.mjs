@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell } from "electron";
 
 const electronDir = dirname(fileURLToPath(import.meta.url));
 const appRoot = app.isPackaged ? app.getAppPath() : join(electronDir, "..");
@@ -153,6 +153,61 @@ function stopServer() {
   }, 3_000).unref?.();
 }
 
+function sendMenu(action) {
+  mainWindow?.webContents.send("zerok:menu", action);
+}
+
+function installMenu() {
+  const mac = process.platform === "darwin";
+  const template = [
+    ...(mac ? [{
+      label: app.name,
+      submenu: [
+        { role: "about" },
+        { type: "separator" },
+        { label: "设置…", accelerator: "CommandOrControl+,", click: () => sendMenu("settings") },
+        { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide" },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit" },
+      ],
+    }] : [{
+      label: "文件",
+      submenu: [
+        { label: "新建任务", accelerator: "Alt+N", click: () => sendMenu("new-task") },
+        { label: "设置…", accelerator: "CommandOrControl+,", click: () => sendMenu("settings") },
+        { type: "separator" },
+        { role: "quit" },
+      ],
+    }]),
+    ...(mac ? [{
+      label: "文件",
+      submenu: [
+        { label: "新建任务", accelerator: "Alt+N", click: () => sendMenu("new-task") },
+        { type: "separator" },
+        { role: "close" },
+      ],
+    }] : []),
+    { role: "editMenu" },
+    {
+      label: "显示",
+      submenu: [
+        { label: "搜索任务", accelerator: "CommandOrControl+K", click: () => sendMenu("search") },
+        { label: "显示或隐藏任务栏", click: () => sendMenu("toggle-sidebar") },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+        ...(isDev ? [{ type: "separator" }, { role: "reload" }, { role: "toggleDevTools" }] : []),
+      ],
+    },
+    { role: "windowMenu" },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function createWindow(port) {
   const theme = readSavedTheme();
   nativeTheme.themeSource = theme === "dark" || theme === "light" ? theme : "system";
@@ -205,6 +260,7 @@ async function boot() {
   await app.whenReady();
   app.setName("ZeroK");
   if (pngIcon && process.platform === "darwin") app.dock?.setIcon(pngIcon);
+  installMenu();
 
   ipcMain.on("zerok:set-appearance", (_event, theme) => {
     if (theme !== "dark" && theme !== "light" && theme !== "system") return;

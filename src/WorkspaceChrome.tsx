@@ -1,6 +1,6 @@
 import {
   Archive, ArrowUp, BookOpen, Cable, Check, ChevronDown, ChevronRight, CircleAlert, Command, Copy,
-  Eye, EyeOff, ExternalLink, Folder, FolderOpen, HardDrive, Keyboard, MessageSquare, PanelLeft, Pencil,
+  Eye, EyeOff, ExternalLink, Folder, FolderOpen, HardDrive, History, Keyboard, MessageSquare, PanelLeft, Pencil,
   Pin, PinOff, Plus, Search, Settings, Sparkles, Square, SquareCheck, Trash2, UserRound, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
@@ -575,6 +575,7 @@ export function Sidebar(props: SidebarProps) {
       </nav>
       <div className="task-list">
         <div className="task-list-heading">
+          <History size={13} strokeWidth={1.75} aria-hidden="true" />
           <span>任务记录</span>
         </div>
         {matches.length ? (

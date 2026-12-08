@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, FileText, GitBranch, Plus, ShieldCheck, SlidersHorizontal, Square, X } from "lucide-react";
+import { ArrowUp, Bot, Check, ChevronDown, Eye, FileText, GitBranch, Plus, ShieldCheck, SlidersHorizontal, Square, X, Zap } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import {
   guessMimeType, isImageMimeType, isSupportedAttachment, maxAttachmentBytes, maxAttachmentCount,
@@ -23,6 +23,11 @@ const modeChipLabels: Record<(typeof availableModes)[number], string> = {
   auto: "自动",
   read: "只读",
 };
+const modeChipIcons = {
+  review: ShieldCheck,
+  auto: Zap,
+  read: Eye,
+} as const;
 
 type DraftAttachment = PromptAttachment & { previewUrl?: string };
 
@@ -162,6 +167,7 @@ function ModelPicker({
         aria-controls={visible ? panelId : undefined}
         onClick={() => setOpen(!open)}
       >
+        <Bot size={13} strokeWidth={1.75} aria-hidden="true" />
         <span className="composer-chip-text">{label}</span>
         <ChevronDown size={12} aria-hidden="true" />
       </button>
@@ -188,7 +194,9 @@ function ModelPicker({
                       setOpen(false);
                     }}
                   >
+                    <Bot size={14} aria-hidden="true" />
                     <span>{modelLabel(profile.id, id)}</span>
+                    {selected && <Check size={14} aria-hidden="true" />}
                   </button>
                 );
               })}
@@ -225,22 +233,29 @@ function ModePicker({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => vo
       </button>
       {open && (
         <div className="composer-menu-panel mode-menu-panel" id={panelId} role="listbox" aria-label="工具权限">
-          {availableModes.map((id) => (
-            <button
-              key={id}
-              type="button"
-              role="option"
-              aria-selected={mode === id}
-              className={`model-menu-item${mode === id ? " is-selected" : ""}`}
-              onClick={() => {
-                setMode(id);
-                setOpen(false);
-              }}
-            >
-              <strong>{modeChipLabels[id]}</strong>
-              <span>{modes[id]}</span>
-            </button>
-          ))}
+          {availableModes.map((id) => {
+            const Icon = modeChipIcons[id];
+            return (
+              <button
+                key={id}
+                type="button"
+                role="option"
+                aria-selected={mode === id}
+                className={`model-menu-item${mode === id ? " is-selected" : ""}`}
+                onClick={() => {
+                  setMode(id);
+                  setOpen(false);
+                }}
+              >
+                <Icon size={14} aria-hidden="true" />
+                <span className="mode-menu-copy">
+                  <strong>{modeChipLabels[id]}</strong>
+                  <span>{modes[id]}</span>
+                </span>
+                {mode === id && <Check size={14} aria-hidden="true" />}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -535,6 +550,7 @@ export function Composer(props: Props) {
         <textarea
           ref={field}
           aria-label="任务输入"
+          title="Enter 发送，Shift + Enter 换行"
           aria-autocomplete="list"
           aria-expanded={paletteOpen}
           placeholder={followUp
@@ -599,10 +615,11 @@ export function Composer(props: Props) {
         <div className="composer-options">
           <input
             ref={fileInput}
+            className="composer-file-input"
             type="file"
             accept={attachmentAccept}
             multiple
-            hidden
+            tabIndex={-1}
             onChange={(event) => {
               const files = event.target.files;
               event.target.value = "";

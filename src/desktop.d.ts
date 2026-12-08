@@ -6,6 +6,8 @@ export interface ZeroKDesktop {
   /** 让系统窗口标题栏和底色跟随应用主题。 */
   setAppearance?: (theme: "light" | "dark" | "system") => void;
   onFullscreen?: (callback: (fullscreen: boolean) => void) => () => void;
+  /** 应用菜单项。桌面端由菜单栏触发，浏览器模式没有这项。 */
+  onMenuAction?: (callback: (action: string) => void) => () => void;
 }
 
 declare global {
