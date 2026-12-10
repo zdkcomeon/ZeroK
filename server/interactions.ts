@@ -36,6 +36,7 @@ export function createInteractions(
   options: {
     initialMode: Mode;
     getRules: () => PermissionRules;
+    rememberAllow?: (name: string, input: Record<string, unknown>) => void;
   },
 ) {
   const pending = new Map<string, (decision: Decision) => boolean>();
@@ -100,6 +101,11 @@ export function createInteractions(
         if (decision.action === "allow-session") {
           sessionMode = "auto";
           emit({ type: "permission-mode", mode: "auto" });
+          try {
+            options.rememberAllow?.(name, asRecord(input));
+          } catch (error) {
+            console.error(`tool_permission.allowlist_sync_failed tool=${name}`, error);
+          }
           console.info(`tool_permission.session_auto_enabled tool=${name}`);
         }
         return { behavior: "allow", updatedInput: input };

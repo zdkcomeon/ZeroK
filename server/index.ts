@@ -14,7 +14,7 @@ import { buildContextUsage } from "./context-usage";
 import { openDatabase } from "./database";
 import { createInteractions, readDecision } from "./interactions";
 import { normalizeMcpConfig, normalizeSkillsConfig } from "../shared/extensions";
-import { normalizePermissionRules } from "../shared/permissions";
+import { allowlistPatternForApproval, evaluateToolPermission, normalizePermissionRules } from "../shared/permissions";
 import { normalizeProfile } from "../shared/profile";
 import { modelContextPolicy, modelThinkingEfforts } from "../shared/providers";
 import { discoverExternalMcp, importDiscoveredMcp } from "./mcp-discover";
@@ -667,6 +667,14 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   const interactions = createInteractions(emit, controller.signal, {
     initialMode: mode,
     getRules: () => readPermissionRules(dataRoot),
+    rememberAllow: (name, input) => {
+      const pattern = allowlistPatternForApproval(name, input);
+      if (!pattern) return;
+      const rules = readPermissionRules(dataRoot);
+      if (rules.allowlist.includes(pattern) || evaluateToolPermission(rules, name, input) === "allow") return;
+      writePermissionRules(dataRoot, { ...rules, allowlist: [...rules.allowlist, pattern] });
+      console.info(`tool_permission.allowlist_synced tool=${name} patternLength=${pattern.length}`);
+    },
   });
   activeRun = { turnId: turn.id, controller, interactions };
   res.once("close", () => {

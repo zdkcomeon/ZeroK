@@ -12,7 +12,7 @@ export const defaultPermissionRules: PermissionRules = {
 };
 
 const maxPatterns = 200;
-const maxPatternLength = 200;
+const maxPatternLength = 4_000;
 
 function normalizePatternList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -86,4 +86,23 @@ export function evaluateToolPermission(
     if (subjects.some((subject) => matchPermissionPattern(pattern, subject))) return "allow";
   }
   return "ask";
+}
+
+const shellMeta = /[;&|`<>\n\r]|\$\(/;
+
+/** 用户点「此后自动允许」时写入白名单的模式。简单命令用前缀，复杂脚本用原文。 */
+export function allowlistPatternForApproval(name: string, input: Record<string, unknown>): string | undefined {
+  if (name === "Bash") {
+    const command = bashCommand(input).trim();
+    if (!command || command.length > maxPatternLength) return undefined;
+    const token = command.match(/^([A-Za-z0-9_./+-]+)(?:\s|$)/)?.[1];
+    if (token && !shellMeta.test(command)) return `${token} *`;
+    return command;
+  }
+  if (name === "Edit" || name === "Write") {
+    const path = pathTarget(input).trim();
+    if (!path || path.length > maxPatternLength) return undefined;
+    return path;
+  }
+  return undefined;
 }

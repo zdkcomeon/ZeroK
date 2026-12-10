@@ -557,6 +557,7 @@ export function SettingsPanel({
             <h3>命令名单</h3>
             <p className="settings-help">
               白名单命中后跳过审批；黑名单命中后直接拒绝。支持 `*` 通配，例如 `git *`、`rg *`，也可写工具名 `Bash` / `Edit` / `Write`。
+              审批时点「此后自动允许」，会把当前指令写入白名单：简单命令记成 `git *`，复杂脚本记下完整命令。
               当前共 {permissionRules.allowlist.length} 条白名单、{permissionRules.denylist.length} 条黑名单。
             </p>
             {permissionsError && <p className="archived-error" role="alert">{permissionsError}</p>}

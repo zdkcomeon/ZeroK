@@ -328,7 +328,7 @@ function InteractionCard({ interaction, respond, onAllowSession }: InteractionCa
         {interaction.kind === "approval" ? (
           <>
             <button type="button" className="secondary-button" disabled={busy}
-              title="允许本次，并将本轮后续工具改为自动允许"
+              title="允许本次，本轮后续自动允许，并把这条指令写入白名单"
               onClick={() => void answer({ action: "allow-session" })}>
               此后自动允许
             </button>
