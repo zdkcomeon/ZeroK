@@ -87,6 +87,7 @@ function normalizeUi(value: unknown): AppPreferences {
     fontSize: row.font_size ?? row.fontSize,
     sidebarWidth: row.sidebar_width ?? row.sidebarWidth,
     thinkingEffort: row.thinking_effort ?? row.thinkingEffort,
+    gitPublishAction: row.git_publish_action ?? row.gitPublishAction,
   });
 }
 
@@ -172,6 +173,7 @@ export function writeConfig(dataRoot: string, config: ZeroKConfig) {
       font_size: config.ui.fontSize,
       sidebar_width: config.ui.sidebarWidth,
       thinking_effort: config.ui.thinkingEffort,
+      git_publish_action: config.ui.gitPublishAction,
     },
     permissions: {
       allowlist: config.permissions.allowlist,

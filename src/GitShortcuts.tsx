@@ -1,8 +1,13 @@
-import { ChevronDown, LoaderCircle } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { GitPublishResult, GitStatus } from "../shared/protocol";
-import { get, post } from "./api";
+import type { GitStatus } from "../shared/protocol";
+import type { GitPublishAction } from "../shared/preferences";
+import { get } from "./api";
 
+const actionLabels: Record<GitPublishAction, string> = {
+  commit: "仅提交",
+  "commit-and-push": "提交并推送",
+};
 const statusLabels = {
   added: "新增",
   modified: "修改",
@@ -33,14 +38,16 @@ function useDismissible(open: boolean, root: RefObject<HTMLElement | null>, onCl
 
 export function GitShortcuts({
   workspaceId,
-  providerId,
-  model,
-  onPublished,
+  action,
+  onAction,
+  refreshKey,
+  onCommit,
 }: {
   workspaceId: string;
-  providerId?: string;
-  model?: string;
-  onPublished?: () => void;
+  action: GitPublishAction;
+  onAction: (action: GitPublishAction) => void;
+  refreshKey: string;
+  onCommit: (action: GitPublishAction) => "started" | "queued" | "missing-model";
 }) {
   const menuId = useId();
   const filesId = useId();
@@ -48,7 +55,6 @@ export function GitShortcuts({
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [failed, setFailed] = useState(false);
   useDismissible(menuOpen || filesOpen, root, () => {
@@ -77,32 +83,23 @@ export function GitShortcuts({
       window.clearInterval(timer);
       window.removeEventListener("focus", load);
     };
-  }, [workspaceId]);
+  }, [workspaceId, refreshKey]);
 
-  async function publish(action: "commit" | "commit-and-push") {
+  function choose(next: GitPublishAction) {
+    onAction(next);
+    start(next);
+  }
+
+  function start(next: GitPublishAction) {
     setMenuOpen(false);
     setFilesOpen(false);
-    setBusy(true);
-    setFailed(false);
-    setNote(action === "commit-and-push" ? "正在生成提交说明并推送…" : "正在生成提交说明…");
-    try {
-      const response = await post("/git/publish", {
-        workspaceId,
-        action,
-        ...(providerId && model ? { providerId, model } : {}),
-      });
-      const result: GitPublishResult = await response.json();
-      setNote(result.summary);
-      setFailed(false);
-      onPublished?.();
-      const next = await get<GitStatus>(`/git/status?workspaceId=${encodeURIComponent(workspaceId)}`);
-      setStatus(next);
-    } catch (error) {
-      setFailed(true);
-      setNote(error instanceof Error ? error.message : "提交失败。");
-    } finally {
-      setBusy(false);
-    }
+    const result = onCommit(next);
+    setFailed(result === "missing-model");
+    setNote(result === "queued"
+      ? "已排在当前任务之后，会先总结提交说明再提交。"
+      : result === "missing-model"
+        ? "请先选择模型。"
+        : "已在后台开始：先总结提交说明，再提交代码。");
   }
 
   if (!status?.files.length) return note
@@ -144,16 +141,15 @@ export function GitShortcuts({
       </div>
       <div className="shortcut-menu">
         <div className={`shortcut-pill shortcut-publish${menuOpen ? " is-open" : ""}`}>
-          <button type="button" disabled={busy} onClick={() => void publish("commit-and-push")}>
-            {busy ? <LoaderCircle size={13} className="spin" /> : null}
-            <span>提交并推送</span>
+          <button type="button" onClick={() => start(action)}>
+            <span>{actionLabels[action]}</span>
           </button>
           <button
             type="button"
             aria-label="更多提交方式"
             aria-expanded={menuOpen}
             aria-controls={menuId}
-            disabled={busy}
+            disabled={false}
             onClick={() => {
               setMenuOpen((open) => !open);
               setFilesOpen(false);
@@ -164,8 +160,8 @@ export function GitShortcuts({
         </div>
         {menuOpen && (
           <div className="shortcut-popover" id={menuId} role="menu">
-            <button type="button" role="menuitem" onClick={() => void publish("commit-and-push")}>提交并推送</button>
-            <button type="button" role="menuitem" onClick={() => void publish("commit")}>仅提交</button>
+            <button type="button" role="menuitem" className={action === "commit-and-push" ? "is-selected" : ""} onClick={() => choose("commit-and-push")}>提交并推送</button>
+            <button type="button" role="menuitem" className={action === "commit" ? "is-selected" : ""} onClick={() => choose("commit")}>仅提交</button>
           </div>
         )}
       </div>

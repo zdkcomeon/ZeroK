@@ -3,6 +3,7 @@ import { isThinkingEffort, type ThinkingEffort } from "./protocol";
 export type Theme = "system" | "light" | "dark";
 export type FontFamily = "system" | "sans" | "serif" | "mono";
 export type FontSize = "small" | "medium" | "large";
+export type GitPublishAction = "commit" | "commit-and-push";
 
 export const defaultSidebarWidth = 248;
 export const minSidebarWidth = 200;
@@ -20,6 +21,8 @@ export interface AppPreferences {
   sidebarWidth: number;
   /** `thinkingEffort` 是输入框记住的思考档位，取 default、low、medium、high、xhigh 或 max，默认 default。 */
   thinkingEffort: ThinkingEffort;
+  /** `gitPublishAction` 是输入框记住的提交方式，默认提交并推送。 */
+  gitPublishAction: GitPublishAction;
 }
 
 export const defaultPreferences: AppPreferences = {
@@ -28,6 +31,7 @@ export const defaultPreferences: AppPreferences = {
   fontSize: "medium",
   sidebarWidth: defaultSidebarWidth,
   thinkingEffort: "default",
+  gitPublishAction: "commit-and-push",
 };
 
 export function isTheme(value: unknown): value is Theme {
@@ -36,6 +40,10 @@ export function isTheme(value: unknown): value is Theme {
 
 export function isFontFamily(value: unknown): value is FontFamily {
   return value === "system" || value === "sans" || value === "serif" || value === "mono";
+}
+
+export function isGitPublishAction(value: unknown): value is GitPublishAction {
+  return value === "commit" || value === "commit-and-push";
 }
 
 export function isFontSize(value: unknown): value is FontSize {
@@ -57,5 +65,6 @@ export function normalizePreferences(value: unknown): AppPreferences {
     fontSize: isFontSize(row.fontSize) ? row.fontSize : defaultPreferences.fontSize,
     sidebarWidth: normalizeSidebarWidth(row.sidebarWidth ?? row.sidebar_width),
     thinkingEffort: isThinkingEffort(row.thinkingEffort) ? row.thinkingEffort : defaultPreferences.thinkingEffort,
+    gitPublishAction: isGitPublishAction(row.gitPublishAction) ? row.gitPublishAction : defaultPreferences.gitPublishAction,
   };
 }

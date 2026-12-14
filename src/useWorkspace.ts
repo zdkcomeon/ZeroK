@@ -48,6 +48,12 @@ export function useWorkspace() {
   const [revision, setRevision] = useState(0);
   const viewRef = useRef(view);
   const sending = useRef(false);
+  const backgroundQueue = useRef<Array<{
+    workspaceId: string;
+    turn: Omit<CreateTurnRequest, "id">;
+    accepted: () => void;
+  }>>([]);
+  const [turnEpoch, setTurnEpoch] = useState(0);
   const workspace = workspaces.find(({ id }) => id === view.workspaceId) ?? workspaces[0] ?? null;
   const workspaceId = workspace?.id;
   const selectedId = !view.workspaceId || view.workspaceId === workspaceId ? view.threadId : null;
@@ -69,13 +75,13 @@ export function useWorkspace() {
     history.replaceState(null, "", url);
   }
 
-  function select(id: string | null) {
+  function select(id: string | null, targetWorkspaceId = workspaceId) {
     setNotice(null);
-    selectView(workspaceId ?? null, id);
-    if (id && workspaceId) {
-      const summary = summaries[workspaceId]?.find((task) => task.id === id);
+    selectView(targetWorkspaceId ?? null, id);
+    if (id && targetWorkspaceId) {
+      const summary = summaries[targetWorkspaceId]?.find((task) => task.id === id);
       if (summary?.unread) {
-        void updateThread(id, { unread: false }, workspaceId).catch(() => undefined);
+        void updateThread(id, { unread: false }, targetWorkspaceId).catch(() => undefined);
       }
     }
   }
@@ -161,21 +167,31 @@ export function useWorkspace() {
     return result.thread;
   }
 
+  const workspaceKey = workspaces.map((project) => project.id).join("\0");
   useEffect(() => {
-    if (!workspaceId) return;
+    if (!workspaces.length) return;
     const controller = new AbortController();
     const signal = controller.signal;
-    get<ThreadSummary[]>(workspaceRoute("/threads", workspaceId), signal)
-      .then((records) => {
-        if (signal.aborted) return;
-        setSummaries((current) => ({ ...current, [workspaceId]: records }));
-        setHistoryError(null);
-      })
-      .catch((error) => {
-        if (!signal.aborted) setHistoryError({ workspaceId, message: errorMessage(error) });
+    void Promise.all(workspaces.map(async (project) => {
+      try {
+        const records = await get<ThreadSummary[]>(workspaceRoute("/threads", project.id), signal);
+        return [project.id, records] as const;
+      } catch (error) {
+        if (!signal.aborted) setHistoryError({ workspaceId: project.id, message: errorMessage(error) });
+        return null;
+      }
+    })).then((results) => {
+      if (signal.aborted) return;
+      setSummaries((current) => {
+        const next = { ...current };
+        for (const result of results) {
+          if (result) next[result[0]] = result[1];
+        }
+        return next;
       });
+    });
     return () => controller.abort();
-  }, [workspaceId, revision]);
+  }, [workspaceKey, revision]);
 
   const viewingActiveThread = Boolean(active && active.workspaceId === workspaceId && active.threadId === selectedId);
   useEffect(() => {
@@ -199,27 +215,35 @@ export function useWorkspace() {
     saveSummaries(thread.workspaceId, [summarize(thread)]);
   }
 
-  async function send(turn: Omit<CreateTurnRequest, "id">, accepted: () => void) {
-    if (!workspaceId || sending.current) return;
+  async function send(turn: Omit<CreateTurnRequest, "id">, accepted: () => void, options?: { background?: boolean; workspaceId?: string }) {
+    const targetWorkspaceId = options?.workspaceId ?? workspaceId;
+    if (!targetWorkspaceId) return;
+    if (sending.current) {
+      if (options?.background) {
+        backgroundQueue.current.push({ workspaceId: targetWorkspaceId, turn, accepted });
+        setNotice({ workspaceId: targetWorkspaceId, message: "提交已排在当前任务之后。" });
+      }
+      return;
+    }
     if (!turn.prompt.trim() && !(turn.attachments?.length)) return;
     sending.current = true;
     const sourceView = viewRef.current;
-    const existingId = selectedId;
+    const existingId = options?.background ? undefined : selectedId;
     const threadId = existingId ?? crypto.randomUUID();
-    const key = `${workspaceId}/${threadId}`;
+    const key = `${targetWorkspaceId}/${threadId}`;
     const turnId = crypto.randomUUID();
     setNotice(null);
-    setActive({ workspaceId, threadId, turnId, ready: false, stopping: false, interactions: [] });
+    setActive({ workspaceId: targetWorkspaceId, threadId, turnId, ready: false, stopping: false, interactions: [] });
     let finished = false;
     let started = false;
     try {
-      const response = await post(workspaceRoute(`/threads/${threadId}/turns`, workspaceId), { id: turnId, ...turn });
+      const response = await post(workspaceRoute(`/threads/${threadId}/turns`, targetWorkspaceId), { id: turnId, ...turn });
       await readEvents(response, (event) => {
         switch (event.type) {
           case "start":
             started = true;
             saveView(event.thread);
-            if (!existingId && viewRef.current === sourceView) selectView(workspaceId, threadId);
+            if (!options?.background && !existingId && viewRef.current === sourceView) selectView(targetWorkspaceId, threadId);
             accepted();
             setActive((run) => run && { ...run, ready: true });
             break;
@@ -247,12 +271,12 @@ export function useWorkspace() {
             finished = true;
             saveView(event.thread);
             if (event.thread.status !== "running") {
-              const viewing = viewRef.current.workspaceId === workspaceId && viewRef.current.threadId === threadId;
+              const viewing = viewRef.current.workspaceId === targetWorkspaceId && viewRef.current.threadId === threadId;
               const attentive = viewing && isDocumentAttentive();
               if (!viewing) {
-                void updateThread(threadId, { unread: true }, workspaceId).catch(() => undefined);
+                void updateThread(threadId, { unread: true }, targetWorkspaceId).catch(() => undefined);
               } else if (event.thread.unread) {
-                void updateThread(threadId, { unread: false }, workspaceId).catch(() => undefined);
+                void updateThread(threadId, { unread: false }, targetWorkspaceId).catch(() => undefined);
               }
               if (!attentive) {
                 void notifyTaskFinished(event.thread.title, event.thread.status, threadId);
@@ -265,10 +289,13 @@ export function useWorkspace() {
       if (!finished) throw new Error("与 Agent 的连接已中断，可刷新任务查看已保存的记录。");
     } catch (error) {
       const message = started && !finished ? "与 Agent 的连接已中断，可刷新任务查看已保存的记录。" : errorMessage(error);
-      setNotice({ workspaceId, message });
+      setNotice({ workspaceId: targetWorkspaceId, message });
     } finally {
       sending.current = false;
       setActive(null);
+      setTurnEpoch((value) => value + 1);
+      const next = backgroundQueue.current.shift();
+      if (next) void send(next.turn, next.accepted, { background: true, workspaceId: next.workspaceId });
     }
   }
 
@@ -283,12 +310,12 @@ export function useWorkspace() {
   }
 
   return {
-    workspace, workspaces, providers, summaries: workspaceId ? summaries[workspaceId] ?? [] : [],
+    workspace, workspaces, providers, summaries: Object.values(summaries).flat().sort(compareThreadSummaries),
     selectedId, active, connectionError, threadError, thread,
-    historyLoading: Boolean(workspaceId && !Object.hasOwn(summaries, workspaceId) && historyError?.workspaceId !== workspaceId),
+    historyLoading: workspaces.length > 0 && workspaces.every((project) => !Object.hasOwn(summaries, project.id)) && !historyError,
     historyError: historyError && historyError.workspaceId === workspaceId ? historyError.message : undefined,
     notice: notice && notice.workspaceId === workspaceId ? notice.message : undefined,
-    select, send, stop, updateThread, autoTitleThread,
+    select, send, stop, updateThread, autoTitleThread, turnEpoch,
     selectWorkspace(id: string) {
       if (id !== workspaceId) selectView(id, null);
     },

@@ -17,10 +17,9 @@ function git(args: string[], cwd: string, timeout = 8_000) {
 }
 
 function gitErrorText(error: unknown) {
-  if (error && typeof error === "object" && "stderr" in error) {
-    return String((error as { stderr?: unknown }).stderr ?? "");
-  }
-  return error instanceof Error ? error.message : String(error);
+  if (!error || typeof error !== "object") return error instanceof Error ? error.message : String(error);
+  const row = error as { stderr?: unknown; stdout?: unknown; message?: unknown };
+  return [row.stderr, row.stdout, row.message].filter((part) => typeof part === "string" && part.trim()).join("\n");
 }
 
 function safeRelative(path: string) {
@@ -235,6 +234,23 @@ async function modelSubject(
   }
 }
 
+async function stageChanges(cwd: string, files: GitFileChange[], stagePaths: string[]) {
+  const untracked = new Set(files.filter((file) => file.status === "untracked").map((file) => file.path));
+  const tracked = stagePaths.filter((path) => !untracked.has(path));
+  const fresh = stagePaths.filter((path) => untracked.has(path));
+  try {
+    for (let index = 0; index < tracked.length; index += 40) {
+      await git(["add", "-f", "--", ...tracked.slice(index, index + 40)], cwd, 15_000);
+    }
+    for (let index = 0; index < fresh.length; index += 40) {
+      await git(["add", "--", ...fresh.slice(index, index + 40)], cwd, 15_000);
+    }
+  } catch (error) {
+    const detail = gitErrorText(error).replace(/\s+/g, " ").trim().slice(0, 180);
+    throw new Error(detail ? `无法暂存当前更改：${detail}` : "无法暂存当前更改。");
+  }
+}
+
 function explainPushError(error: unknown) {
   const text = gitErrorText(error);
   if (/authentication|could not read Username|403|401|Permission denied/i.test(text)) {
@@ -298,15 +314,7 @@ export async function publishWorkspaceChanges(options: {
     ? await modelSubject(options.provider, options.model, committable, subjects, diff)
     : "";
   const message = generated || heuristicMessage(committable, chinese);
-
-  for (let index = 0; index < toStage.length; index += 40) {
-    const batch = toStage.slice(index, index + 40);
-    try {
-      await git(["add", "--", ...batch], options.cwd, 15_000);
-    } catch {
-      throw new Error("无法暂存当前更改。");
-    }
-  }
+  await stageChanges(options.cwd, committable, toStage);
   try {
     await git(["commit", "-m", message], options.cwd, 30_000);
   } catch (error) {

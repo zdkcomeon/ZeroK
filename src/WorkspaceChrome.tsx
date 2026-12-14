@@ -156,10 +156,10 @@ interface SidebarProps {
   removeWorkspaces: (ids: string[]) => Promise<void>;
   tasks: ThreadSummary[];
   selectedId: string | null;
-  onSelect: (id: string) => void;
-  archiveThreads: (ids: string[], archived: boolean) => Promise<void>;
-  updateThread: (id: string, patch: UpdateThreadRequest) => Promise<ThreadSummary | undefined>;
-  autoTitleThread: (id: string) => Promise<ThreadSummary | undefined>;
+  onSelect: (id: string, workspaceId: string) => void;
+  archiveThreads: (ids: string[], archived: boolean, workspaceId?: string) => Promise<void>;
+  updateThread: (id: string, patch: UpdateThreadRequest, workspaceId?: string) => Promise<ThreadSummary | undefined>;
+  autoTitleThread: (id: string, workspaceId?: string) => Promise<ThreadSummary | undefined>;
 }
 
 function ContextMenu({ menu, onClose }: { menu: ContextMenuState; onClose: () => void }) {
@@ -280,12 +280,12 @@ export function Sidebar(props: SidebarProps) {
   const query = searchOpen ? filter.trim().toLowerCase() : "";
   const matches = query ? tasks.filter((task) => task.title.toLowerCase().includes(query)) : tasks;
 
-  async function applyArchive(archived: boolean, ids: string[]) {
+  async function applyArchive(archived: boolean, ids: string[], taskWorkspaceId?: string) {
     if (!ids.length || archiveBusy) return;
     setArchiveBusy(true);
     setActionError("");
     try {
-      await archiveThreads(ids, archived);
+      await archiveThreads(ids, archived, taskWorkspaceId);
     } catch (failure) {
       setActionError(failure instanceof Error ? failure.message : "无法更新任务归档状态。");
     } finally {
@@ -293,12 +293,12 @@ export function Sidebar(props: SidebarProps) {
     }
   }
 
-  async function applyThreadMeta(id: string, patch: UpdateThreadRequest) {
+  async function applyThreadMeta(id: string, patch: UpdateThreadRequest, taskWorkspaceId?: string) {
     if (metaBusy) return;
     setMetaBusy(true);
     setActionError("");
     try {
-      await updateThread(id, patch);
+      await updateThread(id, patch, taskWorkspaceId);
     } catch (failure) {
       setActionError(failure instanceof Error ? failure.message : "无法更新任务。");
     } finally {
@@ -307,17 +307,17 @@ export function Sidebar(props: SidebarProps) {
   }
 
   async function applyAutoRename(task: ThreadSummary) {
-    if (!workspace || metaBusy || archiveBusy || renamingId) return;
+    if (metaBusy || archiveBusy || renamingId) return;
     setMetaBusy(true);
     setActionError("");
     try {
-      await autoTitleThread(task.id);
+      await autoTitleThread(task.id, task.workspaceId);
     } catch (failure) {
       try {
-        const thread = await get<Thread>(`/threads/${task.id}?${new URLSearchParams({ workspaceId: workspace.id })}`);
+        const thread = await get<Thread>(`/threads/${task.id}?${new URLSearchParams({ workspaceId: task.workspaceId })}`);
         const prompt = thread.turns[0]?.prompt?.trim() ?? "";
         if (!prompt) throw failure;
-        await updateThread(task.id, { title: deriveSessionTitle(prompt), titleSource: "auto" });
+        await updateThread(task.id, { title: deriveSessionTitle(prompt), titleSource: "auto" }, task.workspaceId);
       } catch (fallbackError) {
         setActionError(fallbackError instanceof Error ? fallbackError.message : "自动重命名失败。");
       }
@@ -342,7 +342,7 @@ export function Sidebar(props: SidebarProps) {
       if (!title) return;
       const current = tasks.find((task) => task.id === id);
       if (current && current.title === title) return;
-      await applyThreadMeta(id, { title });
+      await applyThreadMeta(id, { title }, current?.workspaceId);
     } finally {
       renameLock.current = null;
     }
@@ -428,7 +428,7 @@ export function Sidebar(props: SidebarProps) {
         icon: task.pinned ? <PinOff size={14} /> : <Pin size={14} />,
         shortcut: "P",
         disabled: metaBusy,
-        onSelect: () => { void applyThreadMeta(task.id, { pinned: !task.pinned }); },
+        onSelect: () => { void applyThreadMeta(task.id, { pinned: !task.pinned }, task.workspaceId); },
       },
       {
         id: "unread",
@@ -436,14 +436,14 @@ export function Sidebar(props: SidebarProps) {
         icon: task.unread ? <Eye size={14} /> : <EyeOff size={14} />,
         shortcut: "U",
         disabled: metaBusy,
-        onSelect: () => { void applyThreadMeta(task.id, { unread: !task.unread }); },
+        onSelect: () => { void applyThreadMeta(task.id, { unread: !task.unread }, task.workspaceId); },
       },
       {
         id: "archive",
         label: "归档任务",
         icon: <Archive size={14} />,
         disabled: archiveBusy || task.status === "running",
-        onSelect: () => { void applyArchive(true, [task.id]); },
+        onSelect: () => { void applyArchive(true, [task.id], task.workspaceId); },
       },
     ]);
   }
@@ -521,6 +521,7 @@ export function Sidebar(props: SidebarProps) {
             {workspaces.map((project) => {
               const expanded = workspace?.id === project.id && expandedWorkspaceId === project.id;
               const listId = `workspace-tasks-${project.id}`;
+              const projectTasks = tasks.filter((task) => task.workspaceId === project.id);
               return (
                 <div key={project.id} className="project-group">
                   <button type="button" className="nav-item project-nav-item" title={project.path}
@@ -541,7 +542,7 @@ export function Sidebar(props: SidebarProps) {
                   <div id={listId} className="project-tasks" role="group" aria-label={`${project.name} 的任务`} hidden={!expanded}>
                     {expanded && (historyError ? <div className="project-tasks-status" role="alert">{historyError}</div>
                       : historyLoading ? <div className="project-tasks-status" role="status">正在加载任务…</div>
-                      : tasks.length ? tasks.map((task) => (
+                      : projectTasks.length ? projectTasks.map((task) => (
                         <div
                           key={task.id}
                           className={`project-task-row ${taskRowClass(task)}`.trim()}
@@ -558,7 +559,7 @@ export function Sidebar(props: SidebarProps) {
                               className="project-task-main"
                               aria-current={task.id === selectedId ? "page" : undefined}
                               title={task.title}
-                              onClick={() => onSelect(task.id)}
+                              onClick={() => onSelect(task.id, task.workspaceId)}
                             >
                               {renderTaskLeading(task)}
                               {renderTaskTitle(task)}
@@ -589,11 +590,14 @@ export function Sidebar(props: SidebarProps) {
                 </div>
               ) : (
                 <button key={task.id} type="button" className={`task-item ${taskRowClass(task)}`.trim()}
-                  aria-current={task.id === selectedId ? "page" : undefined} title={task.title}
+                  aria-current={task.id === selectedId && task.workspaceId === workspace?.id ? "page" : undefined} title={task.title}
                   onContextMenu={(event) => openTaskMenu(event, task)}
-                  onClick={() => onSelect(task.id)}>
+                  onClick={() => onSelect(task.id, task.workspaceId)}>
                   {renderTaskLeading(task)}
                   {renderTaskTitle(task)}
+                  {workspaces.length > 1 && (
+                    <span className="task-workspace">{workspaces.find((project) => project.id === task.workspaceId)?.name}</span>
+                  )}
                   <time dateTime={new Date(task.updatedAt).toISOString()}>{taskDate(task.updatedAt)}</time>
                 </button>
               )
@@ -602,7 +606,7 @@ export function Sidebar(props: SidebarProps) {
         ) : (
           <div className="tasks-empty">
             <MessageSquare size={15} />
-            <span>{historyError || (query ? "没有匹配的任务" : error ? "任务记录不可用" : "还没有任务")}</span>
+            <span>{historyLoading ? "正在加载任务…" : historyError || (query ? "没有匹配的任务" : error ? "任务记录不可用" : "还没有任务")}</span>
           </div>
         )}
       </div>

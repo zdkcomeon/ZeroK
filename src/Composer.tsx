@@ -10,6 +10,8 @@ import {
 } from "../shared/extensions";
 import { availableModes, maxPromptLength, modes, type Mode, type ThinkingEffort } from "../shared/protocol";
 import { modelLabel, providerIsReady, type ProviderProfile } from "../shared/providers";
+import { commitTaskPrompt } from "../shared/commit-task";
+import type { GitPublishAction } from "../shared/preferences";
 import { get } from "./api";
 import { CommandPalette } from "./CommandPalette";
 import {
@@ -355,12 +357,16 @@ interface Props {
   disabled: boolean;
   field: RefObject<HTMLTextAreaElement | null>;
   followUp?: boolean;
-  onGitPublished?: () => void;
+  gitAction: GitPublishAction;
+  setGitAction: (action: GitPublishAction) => void;
+  turnEpoch: number;
+  onCommit: (action: GitPublishAction) => "started" | "queued" | "missing-model";
 }
 
 export function Composer(props: Props) {
   const { value, onChange, onSend, onStop, providers, provider, setProvider, model, setModel, effort, effortOptions, setEffort, mode, setMode,
-    branch, workspaceId, threadId, running, stopping, stopAvailable, disabled, field, followUp, onGitPublished } = props;
+    branch, workspaceId, threadId, running, stopping, stopAvailable, disabled, field, followUp,
+    gitAction, setGitAction, turnEpoch, onCommit } = props;
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [attachError, setAttachError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -548,9 +554,10 @@ export function Composer(props: Props) {
       {workspaceId && (
         <GitShortcuts
           workspaceId={workspaceId}
-          providerId={provider?.id}
-          model={model}
-          onPublished={onGitPublished}
+          action={gitAction}
+          onAction={setGitAction}
+          refreshKey={`${threadId ?? "new"}:${running ? "run" : "idle"}:${turnEpoch}`}
+          onCommit={onCommit}
         />
       )}
       <form className={`composer${followUp ? " is-follow-up" : " is-welcome"}`} onSubmit={submit}>

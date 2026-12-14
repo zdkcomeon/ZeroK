@@ -16,6 +16,7 @@ import { createInteractions, readDecision } from "./interactions";
 import { normalizeMcpConfig, normalizeSkillsConfig } from "../shared/extensions";
 import { allowlistPatternForApproval, evaluateToolPermission, normalizePermissionRules } from "../shared/permissions";
 import { normalizeProfile } from "../shared/profile";
+import { isGitPublishAction } from "../shared/preferences";
 import { modelContextPolicy, modelThinkingEfforts } from "../shared/providers";
 import { discoverExternalMcp, importDiscoveredMcp } from "./mcp-discover";
 import { discoverExternalSkills, importDiscoveredSkills } from "./skills-discover";
@@ -117,14 +118,15 @@ api.put("/preferences", (req, res) => {
   const startedAt = Date.now();
   const body = req.body ?? {};
   if (typeof body !== "object" || Array.isArray(body)
-    || (body.thinkingEffort !== undefined && !isThinkingEffort(body.thinkingEffort))) {
+    || (body.thinkingEffort !== undefined && !isThinkingEffort(body.thinkingEffort))
+    || (body.gitPublishAction !== undefined && !isGitPublishAction(body.gitPublishAction))) {
     console.warn(`User preferences update rejected invalid parameters requestId=${requestId} elapsedMs=${Date.now() - startedAt}`);
     res.status(400).json({ error: "偏好设置参数无效。" });
     return;
   }
   try {
     const preferences = writeUiPreferences(dataRoot, body);
-    console.info(`User preferences saved requestId=${requestId} theme=${preferences.theme} fontFamily=${preferences.fontFamily} fontSize=${preferences.fontSize} sidebarWidth=${preferences.sidebarWidth} thinkingEffort=${preferences.thinkingEffort} elapsedMs=${Date.now() - startedAt}`);
+    console.info(`User preferences saved requestId=${requestId} theme=${preferences.theme} fontFamily=${preferences.fontFamily} fontSize=${preferences.fontSize} sidebarWidth=${preferences.sidebarWidth} thinkingEffort=${preferences.thinkingEffort} gitPublishAction=${preferences.gitPublishAction} elapsedMs=${Date.now() - startedAt}`);
     res.json(preferences);
   } catch (error) {
     console.error(`User preferences save failed requestId=${requestId} elapsedMs=${Date.now() - startedAt}`, error);

@@ -343,6 +343,14 @@ html.zerok-mac.zerok-fullscreen .workspace-dialog { padding-top: 0; }
 .project-task-row.is-unread .task-title { font-weight: 650; color: var(--text); }
 .task-item svg { color: var(--quiet); }
 .task-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-workspace {
+  max-width: 72px;
+  overflow: hidden;
+  color: var(--quiet);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .task-item time { color: var(--quiet); font: 11px/1 var(--mono); white-space: nowrap; }
 .active-dot { flex: 0 0 7px; height: 7px; margin-inline: 4px; border-radius: 50%; background: var(--accent); }
 .unread-dot {
@@ -1677,7 +1685,7 @@ button.context-card-row:hover:not(.is-static) { background: color-mix(in srgb, v
   text-align: left;
   font-size: 12px;
 }
-.shortcut-popover button:hover { background: var(--hover); color: var(--text); }
+.shortcut-popover button.is-selected { color: var(--text); background: var(--hover); }
 .shortcut-file span { flex: 0 0 auto; color: var(--quiet); }
 .shortcut-file code {
   min-width: 0;

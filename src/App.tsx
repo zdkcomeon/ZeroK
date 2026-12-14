@@ -15,6 +15,8 @@ import {
   defaultSidebarWidth, loadPreferencesFromServer, maxSidebarWidth, minSidebarWidth,
   normalizeSidebarWidth, readPreferences, updatePreferences,
 } from "./theme";
+import { commitTaskPrompt } from "../shared/commit-task";
+import type { GitPublishAction } from "../shared/preferences";
 import { Transcript } from "./Transcript";
 import { Sidebar, WorkspaceDialog, WorkspaceDropdown } from "./WorkspaceChrome";
 import { useWorkspace } from "./useWorkspace";
@@ -56,6 +58,7 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => !matchMedia(mobileQuery).matches);
   const [sidebarWidth, setSidebarWidth] = useState(() => normalizeSidebarWidth(readPreferences().sidebarWidth));
   const [preferredEffort, setPreferredEffort] = useState(() => readPreferences().thinkingEffort);
+  const [gitAction, setGitAction] = useState<GitPublishAction>(() => readPreferences().gitPublishAction);
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(() => {
@@ -101,6 +104,7 @@ function App() {
     void loadPreferencesFromServer().then((preferences) => {
       applySidebarWidth(preferences.sidebarWidth);
       setPreferredEffort(readPreferences().thinkingEffort);
+      setGitAction(readPreferences().gitPublishAction);
     }).catch(() => {
       // Keep local cache when the preferences endpoint is temporarily unavailable.
     });
@@ -278,7 +282,24 @@ function App() {
       running={Boolean(ownRun)} stopAvailable={Boolean(ownRun?.ready)} stopping={Boolean(ownRun?.stopping)}
       disabled={Boolean((active && !ownRun) || connectionError || !workspace || !provider || !model)}
       onStop={() => { if (ownRun) void state.stop(ownRun.turnId); }}
-      onGitPublished={state.refresh} />
+      gitAction={gitAction}
+      setGitAction={(next) => {
+        setGitAction(next);
+        updatePreferences({ gitPublishAction: next });
+      }}
+      turnEpoch={state.turnEpoch}
+      onCommit={(next) => {
+        if (!provider || !model) return "missing-model";
+        const queued = Boolean(active);
+        void state.send({
+          prompt: commitTaskPrompt(next),
+          mode: "auto",
+          providerId: provider.id,
+          model,
+          effort,
+        }, () => undefined, { background: true });
+        return queued ? "queued" : "started";
+      }} />
   );
   const connectionTone = connectionError ? "offline" as const
     : !workspace ? "" as const
@@ -303,11 +324,11 @@ function App() {
         onProfile={() => { setSettingsSection("profile"); setPanel("settings"); }}
         onArchivedChats={() => { setSettingsSection("archived"); setPanel("settings"); }}
         onSwitchWorkspace={(id) => switchWorkspace(id, false)}
-        onSelect={(id) => { state.select(id); setSearchOpen(false); closeMobileSidebar(); }}
+        onSelect={(id, taskWorkspaceId) => { state.select(id, taskWorkspaceId); setSearchOpen(false); closeMobileSidebar(); }}
         removeWorkspaces={async (ids) => { await state.removeWorkspaces(ids); }}
-        archiveThreads={async (ids, archived) => { await state.archiveThreads(ids, archived); }}
-        updateThread={async (id, patch) => state.updateThread(id, patch)}
-        autoTitleThread={async (id) => state.autoTitleThread(id)} />
+        archiveThreads={async (ids, archived, taskWorkspaceId) => { await state.archiveThreads(ids, archived, taskWorkspaceId); }}
+        updateThread={async (id, patch, taskWorkspaceId) => state.updateThread(id, patch, taskWorkspaceId)}
+        autoTitleThread={async (id, taskWorkspaceId) => state.autoTitleThread(id, taskWorkspaceId)} />
       {sidebarOpen && (
         <button
           type="button"

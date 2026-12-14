@@ -1,11 +1,11 @@
 import {
   defaultPreferences, defaultSidebarWidth, isFontFamily, isFontSize, isTheme, maxSidebarWidth,
   minSidebarWidth, normalizePreferences, normalizeSidebarWidth,
-  type AppPreferences, type FontFamily, type FontSize, type Theme,
+  type AppPreferences, type FontFamily, type FontSize, type GitPublishAction, type Theme,
 } from "../shared/preferences";
 import { get, post } from "./api";
 
-export type { AppPreferences, FontFamily, FontSize, Theme };
+export type { AppPreferences, FontFamily, FontSize, GitPublishAction, Theme };
 export { defaultSidebarWidth, maxSidebarWidth, minSidebarWidth, normalizeSidebarWidth };
 
 export const preferencesStorageKey = "zerok.preferences";
