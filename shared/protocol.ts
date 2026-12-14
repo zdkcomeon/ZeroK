@@ -4,9 +4,9 @@ export type { PromptAttachment } from "./attachments";
 
 export const modes = {
   review: "需要审批",
-  auto: "自动允许",
+  auto: "自动写代码",
   read: "只读模式",
-  /** 旧 Codex 任务可能仍存此值；新任务不再提供。 */
+  /** 旧 Codex 任务可能仍存此值；新任务不再提供，运行时按自动写代码处理。 */
   write: "允许工作区写入",
 };
 export const maxPromptLength = 32_000;
@@ -15,8 +15,11 @@ export const maxPromptLength = 32_000;
 export type Mode = keyof typeof modes;
 export type TurnStatus = "running" | "complete" | "stopped" | "error";
 
-/** Claude Agent SDK 可用的工具权限。 */
-export const availableModes = ["review", "auto", "read"] as const satisfies readonly Mode[];
+/** Claude Agent SDK 可用的工具权限。菜单顺序：自动写代码、需要审批、只读。 */
+export const availableModes = ["auto", "review", "read"] as const satisfies readonly Mode[];
+
+/** 未记住权限时，新任务直接改工作区代码，仍受黑名单和工作区边界约束。 */
+export const defaultMode = "auto" satisfies (typeof availableModes)[number];
 
 export const thinkingEfforts = ["default", "low", "medium", "high", "xhigh", "max"] as const;
 export type ThinkingEffort = (typeof thinkingEfforts)[number];
@@ -37,6 +40,52 @@ export interface Workspace {
   branch: string | null;
   /** `changeSummary` 是相对 HEAD 的增删摘要，例如 `+12 -3`；无法读取时省略。 */
   changeSummary?: string | null;
+}
+
+/** 工作区里一次可提交的文件变更。 */
+export interface GitFileChange {
+  /** `path` 是相对工作区根目录的路径。 */
+  path: string;
+  /** `status` 表示该文件相对 HEAD 的状态。 */
+  status: "added" | "modified" | "deleted" | "renamed" | "untracked";
+}
+
+/** 当前工作区可提交的 Git 变更。不是 Git 仓库时 `branch` 为 null 且 `files` 为空。 */
+export interface GitStatus {
+  /** `branch` 是当前分支。分离 HEAD 时为 `detached HEAD`，不是仓库时为 null。 */
+  branch: string | null;
+  /** `added` 是可提交变更的新增行数。 */
+  added: number;
+  /** `deleted` 是可提交变更的删除行数。 */
+  deleted: number;
+  /** `files` 是将纳入提交的文件，已排除敏感路径。 */
+  files: GitFileChange[];
+}
+
+/** 提交当前工作区更改的 JSON 请求。 */
+export interface GitPublishRequest {
+  /** `workspaceId` 是工作区 UUID。 */
+  workspaceId: string;
+  /** `action` 为 `commit` 时只提交，为 `commit-and-push` 时提交后推送。 */
+  action: "commit" | "commit-and-push";
+  /** `providerId` 可选。提供时用该模型生成提交说明，失败则改用本地摘要。 */
+  providerId?: string;
+  /** `model` 可选，须是该提供商已配置的模型。 */
+  model?: string;
+}
+
+/** 提交或推送完成后的 JSON 响应。 */
+export interface GitPublishResult {
+  /** `message` 是实际写入的提交说明。 */
+  message: string;
+  /** `committed` 为 true 时本地提交已创建。 */
+  committed: boolean;
+  /** `pushed` 为 true 时已推送到远程。 */
+  pushed: boolean;
+  /** `excluded` 是因敏感路径而跳过的文件。 */
+  excluded: string[];
+  /** `summary` 是给用户看的结果说明。 */
+  summary: string;
 }
 
 /** 登记一个本机项目目录的 JSON 请求。 */

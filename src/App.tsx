@@ -1,12 +1,13 @@
 import {
   Braces, ChevronRight, CircleAlert, FlaskConical, FolderOpen, Layers3, LoaderCircle,
-  PanelLeft, X,
+  PanelLeft, X, PanelBottom,
 } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { PromptAttachment } from "../shared/attachments";
-import { availableModes, type Mode } from "../shared/protocol";
+import { availableModes, defaultMode, type Mode } from "../shared/protocol";
 import { modelThinkingEfforts, providerIsReady, type ProviderProfile } from "../shared/providers";
 import { Composer } from "./Composer";
+import { ConsoleDrawer } from "./ConsoleDrawer";
 import { ContextDock } from "./ContextDock";
 import { SettingsPanel, type SettingsSection } from "./SettingsPanel";
 import { loadProfileFromServer } from "./profile";
@@ -57,6 +58,13 @@ function App() {
   const [preferredEffort, setPreferredEffort] = useState(() => readPreferences().thinkingEffort);
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(() => {
+    try { return localStorage.getItem("zerok.consoleOpen") === "1"; } catch { return false; }
+  });
+  const [consoleHeight, setConsoleHeight] = useState(() => {
+    const saved = Number(localStorage.getItem("zerok.consoleHeight"));
+    return Number.isFinite(saved) && saved >= 140 ? saved : 240;
+  });
   const [panel, setPanel] = useState<"workspace" | "settings" | null>(null);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -81,7 +89,7 @@ function App() {
   const preferredMode = preference?.mode ?? lastTurn?.mode;
   const mode = preferredMode && (availableModes as readonly Mode[]).includes(preferredMode)
     ? preferredMode
-    : availableModes[0];
+    : defaultMode;
   const ownRun = active && active.workspaceId === workspace?.id
     && (active.threadId === selectedId || (!selectedId && !active.ready)) ? active : null;
   const title = thread?.title ?? summary?.title ?? (selectedId ? "任务详情" : "新建任务");
@@ -181,6 +189,9 @@ function App() {
       if (mod && (event.code === "KeyK" || event.key.toLowerCase() === "k")) {
         event.preventDefault();
         openSearch();
+      } else if (mod && event.code === "KeyJ" && !window.zerok?.desktop) {
+        event.preventDefault();
+        setConsoleOpen((open) => !open);
       } else if (event.altKey && event.code === "KeyN") {
         event.preventDefault();
         newTask();
@@ -197,12 +208,20 @@ function App() {
       } else if (action === "new-task" && !panel) newTask();
       else if (action === "search" && !panel) openSearch();
       else if (action === "toggle-sidebar") setSidebarOpen((open) => !open);
+      else if (action === "toggle-console") setConsoleOpen((open) => !open);
     });
     return () => {
       window.removeEventListener("keydown", onShortcut);
       unsubscribeMenu?.();
     };
   }, [searchOpen, panel, workspace?.id]);
+
+  useEffect(() => {
+    try { localStorage.setItem("zerok.consoleOpen", consoleOpen ? "1" : "0"); } catch { /* ignore */ }
+  }, [consoleOpen]);
+  useEffect(() => {
+    try { localStorage.setItem("zerok.consoleHeight", String(consoleHeight)); } catch { /* ignore */ }
+  }, [consoleHeight]);
 
   function setDraft(value: string) {
     setDrafts((current) => ({ ...current, [draftId]: value }));
@@ -258,7 +277,8 @@ function App() {
       workspaceId={workspace?.id} threadId={selectedId} followUp={Boolean(selectedId)} field={field}
       running={Boolean(ownRun)} stopAvailable={Boolean(ownRun?.ready)} stopping={Boolean(ownRun?.stopping)}
       disabled={Boolean((active && !ownRun) || connectionError || !workspace || !provider || !model)}
-      onStop={() => { if (ownRun) void state.stop(ownRun.turnId); }} />
+      onStop={() => { if (ownRun) void state.stop(ownRun.turnId); }}
+      onGitPublished={state.refresh} />
   );
   const connectionTone = connectionError ? "offline" as const
     : !workspace ? "" as const
@@ -325,6 +345,16 @@ function App() {
               onClick={() => { setSettingsSection("providers"); setPanel("settings"); }}>
               <i className={`status-dot ${connectionTone}`} />
               <span>{connectionLabel}</span>
+            </button>
+            <button
+              type="button"
+              className={`topbar-console${consoleOpen ? " is-open" : ""}`}
+              aria-label="切换终端抽屉"
+              aria-pressed={consoleOpen}
+              title="切换终端抽屉 (⌘J)"
+              onClick={() => setConsoleOpen((open) => !open)}
+            >
+              <PanelBottom size={15} strokeWidth={1.8} />
             </button>
           </div>
         </header>
@@ -393,6 +423,15 @@ function App() {
                   </div>
                 )}
               </>
+            )}
+            {consoleOpen && (
+              <ConsoleDrawer
+                workspaceId={workspace?.id}
+                workspaceName={workspace?.name}
+                height={consoleHeight}
+                onHeight={setConsoleHeight}
+                onClose={() => setConsoleOpen(false)}
+              />
             )}
           </div>
           <ContextDock

@@ -8,14 +8,37 @@ import {
 } from "../shared/attachments";
 import type { McpServerEntry, SkillsConfigFile } from "../shared/extensions";
 import { updateParts, type PartUpdate, type ToolPart, type Turn } from "../shared/protocol";
+import { promptedTools } from "../shared/permissions";
 import type { ProviderRuntime } from "./providers";
 import type { StoredThread } from "./store";
 import { zerokIdentityPrompt } from "./zerok-identity";
 
 const readTools = ["Read", "Glob", "Grep", "AskUserQuestion"];
-const editTools = ["Edit", "Write", "Bash"];
+const writeTools = ["Edit", "Write", "NotebookEdit", "Bash"];
+const codingTools = ["TodoWrite", "WebSearch", "WebFetch"];
+const privatePathTools = ["Read", "Edit", "Write", "NotebookEdit"];
 const privatePaths = ["//**/.env", "//**/.env.*", "//**/.zerok/**"];
 const maxToolOutput = 12_000;
+const maxAgentTurns = 80;
+
+function writesAutomatically(mode: Turn["mode"]) {
+  return mode === "auto" || mode === "write";
+}
+
+function codingDirective(mode: Turn["mode"]) {
+  if (mode === "read") {
+    return "【本轮权限 · 只读】只能读取和搜索工作区。不要编辑文件、不要写入文件、不要执行命令。";
+  }
+  if (writesAutomatically(mode)) {
+    return `【本轮权限 · 自动写代码】
+用户要求修改、修复、实现或重构代码时，必须直接改工作区里的文件，不要只在回复里贴出应修改的代码。
+用 Edit 修改已有文件，用 Write 新建文件，用 NotebookEdit 修改笔记本，用 Bash 运行检查和必要命令。
+改完后用工具核对结果。不要改 .env、.zerok，也不要改工作区以外的路径。
+只有用户明确说先不要改、只看或只解释时，才停留在说明。`;
+  }
+  return `【本轮权限 · 需要审批】
+用户要求修改代码时，发起 Edit、Write 或 Bash，等用户确认后执行。不要只在回复里描述修改方案就结束。`;
+}
 
 function clipToolDetails(text: string): string {
   return text.length > maxToolOutput ? `${text.slice(0, maxToolOutput)}\n…（显示已截断）` : text;
@@ -189,24 +212,26 @@ export async function runAgent(options: RunOptions) {
         model: runtime.model,
         sessionStore,
         includePartialMessages: true,
-        maxTurns: 30,
+        maxTurns: maxAgentTurns,
         thinking: { type: "adaptive" },
         effort,
         settingSources: skills.mode === "none" ? [] : ["user", "project"],
         strictMcpConfig: true,
         ...(hasMcp ? { mcpServers: sdkMcpServers } : {}),
         ...(skillOption ? { skills: skillOption } : {}),
-        systemPrompt: { type: "preset", preset: "claude_code", append: zerokIdentityPrompt },
+        systemPrompt: { type: "preset", preset: "claude_code", append: `${zerokIdentityPrompt}\n\n${codingDirective(turn.mode)}` },
         permissionMode: "default",
-        tools: turn.mode === "read" ? readTools : [...readTools, ...editTools],
+        tools: turn.mode === "read"
+          ? readTools
+          : [...readTools, ...writeTools, ...codingTools, ...(skillOption ? ["Skill"] : [])],
         disallowedTools: [
           ...(hasMcp ? [] : ["mcp__*"]),
-          ...privatePaths.flatMap((path) => [`Read(${path})`, `Edit(${path})`]),
+          ...privatePaths.flatMap((path) => privatePathTools.map((tool) => `${tool}(${path})`)),
         ],
         settings: {
           autoMemoryEnabled: false,
           permissions: {
-            ask: turn.mode === "auto" ? [] : editTools,
+            ask: writesAutomatically(turn.mode) ? [] : [...promptedTools],
             blockReadsOutsideWorkingDirectories: true,
             blockWritesOutsideWorkingDirectories: true,
           },

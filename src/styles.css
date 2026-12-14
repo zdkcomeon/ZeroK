@@ -1262,6 +1262,60 @@ html.zerok-mac.zerok-fullscreen .workspace-dialog { padding-top: 0; }
   align-items: center;
   gap: 4px;
 }
+.topbar-console {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  margin-left: 4px;
+  padding: 0;
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+.topbar-console:hover,
+.topbar-console.is-open {
+  color: var(--text);
+  background: var(--hover);
+}
+.console-drawer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.console-resize {
+  height: 6px;
+  flex: 0 0 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: row-resize;
+}
+.console-resize:hover { background: var(--hover); }
+.console-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.console-bar strong { color: var(--text); font-weight: 560; }
+.console-bar span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.console-bar .icon-button { margin-left: auto; width: 26px; height: 26px; }
+.console-term { flex: 1; min-height: 0; padding: 0 8px 8px; }
+.console-term .xterm { height: 100%; }
+.console-empty { margin: 8px 14px; color: var(--quiet); font-size: 13px; }
 .topbar-branch {
   display: none;
   max-width: 140px;
@@ -1555,6 +1609,97 @@ button.context-card-row:hover:not(.is-static) { background: color-mix(in srgb, v
   box-shadow: 0 2px 5px #2624450a;
   transition: border-color .16s ease, box-shadow .16s ease;
 }
+.composer-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+}
+.shortcut-menu { position: relative; }
+.shortcut-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--control-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+.shortcut-pill:hover,
+.shortcut-pill.is-open { color: var(--text); background: var(--hover); }
+.shortcut-add, .shortcut-del { font-variant-numeric: tabular-nums; font-weight: 560; }
+.shortcut-add { color: var(--added); }
+.shortcut-del { color: var(--removed); }
+.shortcut-publish { padding: 0; overflow: hidden; }
+.shortcut-publish > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+}
+.shortcut-publish > button + button { padding-inline: 7px 8px; }
+.shortcut-publish > button:disabled { opacity: .55; }
+.shortcut-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 12;
+  min-width: 180px;
+  max-width: min(420px, 80vw);
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px #1b163528;
+}
+.shortcut-popover button,
+.shortcut-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  font-size: 12px;
+}
+.shortcut-popover button:hover { background: var(--hover); color: var(--text); }
+.shortcut-file span { flex: 0 0 auto; color: var(--quiet); }
+.shortcut-file code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 11px;
+}
+.shortcut-file-more { padding: 6px 8px 4px; color: var(--quiet); font-size: 11px; }
+.composer-shortcut-note {
+  flex: 1 1 160px;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--quiet);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-shortcut-note.is-error { color: var(--removed); }
+:root[data-theme="dark"] .shortcut-popover { box-shadow: 0 12px 32px #00000066; }
 .composer:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--accent-soft); }
 .composer-input-shell {
   position: relative;

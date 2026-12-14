@@ -37,7 +37,8 @@ const MarkdownText = memo(function MarkdownText({ text }: { text: string }) {
 
 const toolLabels: Record<string, string> = {
   Read: "读取文件", Grep: "搜索内容", Glob: "查找文件", Edit: "编辑文件", Write: "写入文件",
-  Bash: "运行命令", AskUserQuestion: "询问详情",
+  NotebookEdit: "编辑笔记本", Bash: "运行命令", AskUserQuestion: "询问详情",
+  TodoWrite: "更新任务", WebSearch: "搜索网页", WebFetch: "读取网页", Skill: "使用技能",
 };
 const toolStatuses = {
   running: "运行中", done: "已完成", failed: "未完成", stopped: "已停止", unknown: "结果未返回",

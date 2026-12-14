@@ -27,6 +27,8 @@ import {
   readMcpConfig, readPermissionRules, readProfile, readSkillsConfig, readUiPreferences,
   writeMcpConfig, writePermissionRules, writeProfile, writeSkillsConfig, writeUiPreferences,
 } from "./user-config";
+import { attachConsole } from "./console";
+import { publishWorkspaceChanges, readGitStatus } from "./git-publish";
 import { browseDirectories, describeWorkspace, openWorkspaceStore, workspaceDirectory, workspacePath } from "./workspaces";
 
 const appRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -317,6 +319,38 @@ api.post("/workspaces/remove", async (req, res) => {
 api.get("/workspace", async (req, res) => {
   const workspace = selectWorkspace(req.query.workspaceId, res);
   if (workspace) res.json(await describeWorkspace(workspace));
+});
+
+api.get("/git/status", async (req, res) => {
+  const workspace = selectWorkspace(req.query.workspaceId, res);
+  if (!workspace) return;
+  res.json(await readGitStatus(workspace.path));
+});
+
+api.post("/git/publish", async (req, res) => {
+  const workspace = selectWorkspace(req.body?.workspaceId, res);
+  if (!workspace) return;
+  const action = req.body?.action;
+  if (action !== "commit" && action !== "commit-and-push") {
+    res.status(400).json({ error: "请选择提交或提交并推送。" });
+    return;
+  }
+  const providerId = typeof req.body?.providerId === "string" ? req.body.providerId : "";
+  const model = typeof req.body?.model === "string" ? req.body.model : "";
+  const provider = providerId ? providerStore.get(providerId) : undefined;
+  try {
+    const result = await publishWorkspaceChanges({
+      cwd: workspace.path,
+      push: action === "commit-and-push",
+      provider: provider && model && provider.models.includes(model) ? provider : undefined,
+      model: provider && model && provider.models.includes(model) ? model : undefined,
+    });
+    res.json(result);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "无法提交当前更改。";
+    console.warn(`git_publish.rejected workspaceId=${workspace.id} action=${action}`);
+    res.status(400).json({ error: message.slice(0, 300) });
+  }
 });
 
 api.get("/threads", async (req, res) => {
@@ -782,7 +816,7 @@ api.post("/turns/:turnId/stop", (req, res) => {
 api.post("/turns/:turnId/permission-mode", (req, res) => {
   const mode = req.body?.mode;
   if (mode !== "review" && mode !== "auto" && mode !== "read") {
-    res.status(400).json({ error: "权限级别仅支持需要审批、自动允许或只读模式。" });
+    res.status(400).json({ error: "权限级别仅支持自动写代码、需要审批或只读模式。" });
     return;
   }
   if (activeRun?.turnId !== req.params.turnId || !activeRun.interactions.setSessionMode(mode)) {
@@ -841,4 +875,8 @@ if (process.argv.includes("--dev")) {
 
 server.listen(port, host, () => {
   console.log(`ZeroK is listening url=http://${host}:${port} defaultWorkspace=${defaultPath}`);
+});
+attachConsole(server, {
+  localHosts,
+  workspacePath: (id) => workspaces.get(id)?.path,
 });

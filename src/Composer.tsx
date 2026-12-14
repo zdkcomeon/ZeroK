@@ -17,11 +17,17 @@ import {
   filterCommandItems, type CommandItem, type TriggerMatch,
 } from "./composer-commands";
 import { ContextUsageButton } from "./ContextUsage";
+import { GitShortcuts } from "./GitShortcuts";
 
 const modeChipLabels: Record<(typeof availableModes)[number], string> = {
+  auto: "自动写",
   review: "审批",
-  auto: "自动",
   read: "只读",
+};
+const modeDetails: Record<(typeof availableModes)[number], string> = {
+  auto: "直接改工作区代码并执行命令",
+  review: "改文件和执行命令前先确认",
+  read: "只读取和搜索，不改文件",
 };
 const modeChipIcons = {
   review: ShieldCheck,
@@ -213,6 +219,7 @@ function ModePicker({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => vo
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   useDismissibleOpen(open, root, () => setOpen(false));
+  const ChipIcon = Object.hasOwn(modeChipIcons, mode) ? modeChipIcons[mode as keyof typeof modeChipIcons] : ShieldCheck;
 
   return (
     <div className="composer-menu" ref={root}>
@@ -225,7 +232,7 @@ function ModePicker({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => vo
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen(!open)}
       >
-        <ShieldCheck size={13} aria-hidden="true" />
+        <ChipIcon size={13} aria-hidden="true" />
         <span className="composer-chip-text">
           {Object.hasOwn(modeChipLabels, mode) ? modeChipLabels[mode as keyof typeof modeChipLabels] : modes[mode]}
         </span>
@@ -250,7 +257,7 @@ function ModePicker({ mode, setMode }: { mode: Mode; setMode: (mode: Mode) => vo
                 <Icon size={14} aria-hidden="true" />
                 <span className="mode-menu-copy">
                   <strong>{modeChipLabels[id]}</strong>
-                  <span>{modes[id]}</span>
+                  <span>{modeDetails[id]}</span>
                 </span>
                 {mode === id && <Check size={14} aria-hidden="true" />}
               </button>
@@ -348,11 +355,12 @@ interface Props {
   disabled: boolean;
   field: RefObject<HTMLTextAreaElement | null>;
   followUp?: boolean;
+  onGitPublished?: () => void;
 }
 
 export function Composer(props: Props) {
   const { value, onChange, onSend, onStop, providers, provider, setProvider, model, setModel, effort, effortOptions, setEffort, mode, setMode,
-    branch, workspaceId, threadId, running, stopping, stopAvailable, disabled, field, followUp } = props;
+    branch, workspaceId, threadId, running, stopping, stopAvailable, disabled, field, followUp, onGitPublished } = props;
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [attachError, setAttachError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -536,7 +544,16 @@ export function Composer(props: Props) {
   }
 
   return (
-    <form className={`composer${followUp ? " is-follow-up" : " is-welcome"}`} onSubmit={submit}>
+    <>
+      {workspaceId && (
+        <GitShortcuts
+          workspaceId={workspaceId}
+          providerId={provider?.id}
+          model={model}
+          onPublished={onGitPublished}
+        />
+      )}
+      <form className={`composer${followUp ? " is-follow-up" : " is-welcome"}`} onSubmit={submit}>
       <div className="composer-input-shell">
         {paletteOpen && triggerMatch && (
           <CommandPalette
@@ -673,5 +690,6 @@ export function Composer(props: Props) {
         </div>
       </div>
     </form>
+    </>
   );
 }

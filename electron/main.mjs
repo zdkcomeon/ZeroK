@@ -198,6 +198,7 @@ function installMenu() {
       submenu: [
         { label: "搜索任务", accelerator: "CommandOrControl+K", click: () => sendMenu("search") },
         { label: "显示或隐藏任务栏", click: () => sendMenu("toggle-sidebar") },
+        { label: "切换终端抽屉", accelerator: "CommandOrControl+J", click: () => sendMenu("toggle-console") },
         { type: "separator" },
         { role: "togglefullscreen" },
         ...(isDev ? [{ type: "separator" }, { role: "reload" }, { role: "toggleDevTools" }] : []),

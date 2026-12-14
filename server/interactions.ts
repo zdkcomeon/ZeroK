@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { CanUseTool, PermissionResult } from "@anthropic-ai/claude-agent-sdk";
-import { evaluateToolPermission, type PermissionRules } from "../shared/permissions";
+import { evaluateToolPermission, promptedTools, type PermissionRules } from "../shared/permissions";
 import type { Decision, Interaction, Mode, Question, StreamEvent } from "../shared/protocol";
 
 function isQuestion(value: unknown): value is Question {
@@ -63,7 +63,11 @@ export function createInteractions(
       });
     }
 
-    if (name !== "Bash" && name !== "Edit" && name !== "Write") {
+    const openTools = new Set<string>(["Read", "Glob", "Grep", "TodoWrite", "WebSearch", "Skill"]);
+    if (openTools.has(name)) {
+      return { behavior: "allow", updatedInput: input };
+    }
+    if (!(promptedTools as readonly string[]).includes(name)) {
       return { behavior: "deny", message: "此工具请求超出当前工作区权限。" };
     }
 

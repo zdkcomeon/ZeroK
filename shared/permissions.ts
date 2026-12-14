@@ -52,9 +52,15 @@ function bashCommand(input: Record<string, unknown>): string {
   return typeof input.command === "string" ? input.command : "";
 }
 
+const fileMutationTools = new Set(["Edit", "Write", "NotebookEdit"]);
+
+/** 会改文件、执行命令或向外发送内容的工具。审批模式逐次确认，自动写代码模式直接放行。 */
+export const promptedTools = ["Edit", "Write", "NotebookEdit", "Bash", "WebFetch"] as const;
+
 function pathTarget(input: Record<string, unknown>): string {
-  if (typeof input.file_path === "string") return input.file_path;
-  if (typeof input.path === "string") return input.path;
+  for (const key of ["file_path", "notebook_path", "path"]) {
+    if (typeof input[key] === "string" && input[key]) return input[key];
+  }
   return "";
 }
 
@@ -63,7 +69,7 @@ function subjectsForTool(name: string, input: Record<string, unknown>): string[]
   if (name === "Bash") {
     const command = bashCommand(input);
     if (command) subjects.push(command);
-  } else if (name === "Edit" || name === "Write") {
+  } else if (fileMutationTools.has(name)) {
     const path = pathTarget(input);
     if (path) subjects.push(path, `${name} ${path}`);
   }
@@ -99,7 +105,7 @@ export function allowlistPatternForApproval(name: string, input: Record<string, 
     if (token && !shellMeta.test(command)) return `${token} *`;
     return command;
   }
-  if (name === "Edit" || name === "Write") {
+  if (fileMutationTools.has(name)) {
     const path = pathTarget(input).trim();
     if (!path || path.length > maxPatternLength) return undefined;
     return path;

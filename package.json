@@ -8,7 +8,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "postinstall": "node scripts/ensure-electron.mjs",
+    "postinstall": "node scripts/ensure-electron.mjs && node scripts/ensure-pty.mjs",
     "dev": "tsx watch server/index.ts --dev",
     "dev:app": "ZEROK_ELECTRON_DEV=1 electron .",
     "check": "tsc --noEmit",
@@ -20,21 +20,26 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.334",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "dotenv": "^17.2.0",
     "express": "^5.1.0",
     "lucide-react": "^0.577.0",
+    "node-pty": "^1.1.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "smol-toml": "^1.9.1",
-    "tsx": "^4.20.0"
+    "tsx": "^4.20.0",
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^22.19.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^39.2.7",
     "electron-builder": "^26.0.12",
