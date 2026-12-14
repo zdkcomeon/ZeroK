@@ -242,8 +242,10 @@ export function useWorkspace() {
         switch (event.type) {
           case "start":
             started = true;
-            saveView(event.thread);
-            if (!options?.background && !existingId && viewRef.current === sourceView) selectView(targetWorkspaceId, threadId);
+            if (!event.thread.ephemeral) {
+              saveView(event.thread);
+              if (!options?.background && !existingId && viewRef.current === sourceView) selectView(targetWorkspaceId, threadId);
+            }
             accepted();
             setActive((run) => run && { ...run, ready: true });
             break;
@@ -269,6 +271,19 @@ export function useWorkspace() {
             break;
           case "finish": {
             finished = true;
+            if (event.thread.ephemeral) {
+              setSummaries((current) => ({
+                ...current,
+                [event.thread.workspaceId]: (current[event.thread.workspaceId] ?? []).filter((task) => task.id !== event.thread.id),
+              }));
+              setThreads((current) => {
+                const next = { ...current };
+                delete next[`${event.thread.workspaceId}/${event.thread.id}`];
+                return next;
+              });
+              if (viewRef.current.threadId === event.thread.id) selectView(event.thread.workspaceId, null);
+              break;
+            }
             saveView(event.thread);
             if (event.thread.status !== "running") {
               const viewing = viewRef.current.workspaceId === targetWorkspaceId && viewRef.current.threadId === threadId;
@@ -310,7 +325,7 @@ export function useWorkspace() {
   }
 
   return {
-    workspace, workspaces, providers, summaries: Object.values(summaries).flat().sort(compareThreadSummaries),
+    workspace, workspaces, providers, summaries: Object.values(summaries).flat().filter((task) => !task.ephemeral).sort(compareThreadSummaries),
     selectedId, active, connectionError, threadError, thread,
     historyLoading: workspaces.length > 0 && workspaces.every((project) => !Object.hasOwn(summaries, project.id)) && !historyError,
     historyError: historyError && historyError.workspaceId === workspaceId ? historyError.message : undefined,

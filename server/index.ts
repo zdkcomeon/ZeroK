@@ -16,6 +16,7 @@ import { createInteractions, readDecision } from "./interactions";
 import { normalizeMcpConfig, normalizeSkillsConfig } from "../shared/extensions";
 import { allowlistPatternForApproval, evaluateToolPermission, normalizePermissionRules } from "../shared/permissions";
 import { normalizeProfile } from "../shared/profile";
+import { commitTaskPrompt } from "../shared/commit-task";
 import { isGitPublishAction } from "../shared/preferences";
 import { modelContextPolicy, modelThinkingEfforts } from "../shared/providers";
 import { discoverExternalMcp, importDiscoveredMcp } from "./mcp-discover";
@@ -633,6 +634,13 @@ api.post("/threads/:threadId/turns", async (req, res) => {
     return;
   }
   const prompt = promptRaw || (attachments.length ? "请查看附件。" : "");
+  const ephemeral = body.ephemeral === true;
+  const commitAction = isGitPublishAction(body.commitAction) ? body.commitAction : undefined;
+  if (ephemeral && !commitAction) {
+    res.status(400).json({ error: "一次性提交任务需要指定提交或提交并推送。" });
+    return;
+  }
+  const agentPrompt = ephemeral && commitAction ? commitTaskPrompt(commitAction) : prompt;
   const taskLog = `workspaceId=${workspace.id} threadId=${threadId} turnId=${body.id}`;
   const workspaceStartedAt = Date.now();
   console.info(`Task workspace validation started ${taskLog}`);
@@ -679,7 +687,9 @@ api.post("/threads/:threadId/turns", async (req, res) => {
   const now = Date.now();
   const storedAttachments = attachmentsForStorage(attachments);
   const turn: Turn = {
-    id: body.id, prompt, model, effort, mode, providerId, providerName: provider.name,
+    id: body.id,
+    prompt: ephemeral ? (commitAction === "commit" ? "提交当前更改" : "提交并推送当前更改") : prompt,
+    model, effort, mode, providerId, providerName: provider.name,
     startedAt: now, status: "running", parts: [],
     ...(storedAttachments.length ? { attachments: storedAttachments } : {}),
   };
@@ -693,7 +703,8 @@ api.post("/threads/:threadId/turns", async (req, res) => {
     archived: false,
     pinned: Boolean(previous?.pinned),
     pinnedAt: previous?.pinned ? previous.pinnedAt : undefined,
-    unread: Boolean(previous?.unread),
+    unread: ephemeral ? false : Boolean(previous?.unread),
+    ephemeral,
     updatedAt: now, status: "running", turns: [...(previous?.turns ?? []), turn],
   };
   const controller = new AbortController();
@@ -747,6 +758,7 @@ api.post("/threads/:threadId/turns", async (req, res) => {
       mcpServers: readMcpConfig(dataRoot).servers,
       skills: readSkillsConfig(dataRoot),
       attachments,
+      agentPrompt,
     });
   } catch (error) {
     turn.status = "error";
@@ -765,7 +777,7 @@ api.post("/threads/:threadId/turns", async (req, res) => {
       : part);
     thread.updatedAt = Date.now();
     turn.elapsedMs = thread.updatedAt - turn.startedAt;
-    if (turn.status === "complete"
+    if (!ephemeral && turn.status === "complete"
       && (thread.titleSource ?? "prompt") === "prompt"
       && thread.turns.length === 1) {
       const reply = turn.parts
@@ -792,6 +804,10 @@ api.post("/threads/:threadId/turns", async (req, res) => {
     try {
       thread.status = turn.status;
       store.save(thread);
+      if (ephemeral && turn.status !== "running") {
+        store.remove([thread.id]);
+        console.info(`Task removed ephemeral commit thread ${taskLog}`);
+      }
       console.info(`Task saved its result ${taskLog} status=${thread.status} changes=1 elapsedMs=${Date.now() - saveStartedAt}`);
     } catch (error) {
       console.error(`Task could not save its result ${taskLog} elapsedMs=${Date.now() - saveStartedAt}`, error);

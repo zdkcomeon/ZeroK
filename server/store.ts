@@ -24,6 +24,7 @@ const columns = [
   "pinned_at AS pinnedAt",
   "unread",
   "title_source AS titleSource",
+  "ephemeral",
 ].join(", ");
 
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -50,6 +51,7 @@ function toThread(row: Record<string, unknown>): StoredThread {
     pinnedAt: isPinned && typeof pinnedAt === "number" ? pinnedAt : undefined,
     unread: Number(unread) === 1,
     titleSource: asTitleSource(titleSource),
+    ephemeral: Number(row.ephemeral) === 1,
     sdkSessionId: typeof sdk_session_id === "string" ? sdk_session_id : undefined,
     turns: JSON.parse(String(turns)),
   };
@@ -65,24 +67,25 @@ function toSummary(row: Record<string, unknown>): ThreadSummary {
     pinnedAt: isPinned && typeof pinnedAt === "number" ? pinnedAt : undefined,
     unread: Number(unread) === 1,
     titleSource: asTitleSource(titleSource),
+    ephemeral: Number(row.ephemeral) === 1,
   };
 }
 
 export async function openThreadStore(database: DatabaseSync, appRoot: string, workspace: string, workspaceId: string) {
   const startedAt = Date.now();
   console.info(`Workspace history initialization started workspaceId=${workspaceId}`);
-  const list = database.prepare(`SELECT ${columns} FROM threads WHERE workspace = ? AND archived = ?`);
+  const list = database.prepare(`SELECT ${columns} FROM threads WHERE workspace = ? AND archived = ? AND ephemeral = 0`);
   const load = database.prepare(`SELECT ${columns}, turns, sdk_session_id FROM threads WHERE workspace = ? AND id = ?`);
   const interrupted = database.prepare(`SELECT ${columns}, turns, sdk_session_id FROM threads WHERE workspace = ? AND status = 'running'`);
   const insertSql = `INSERT INTO threads (
-    workspace, id, title, status, updated_at, agent, sdk_session_id, turns, archived, pinned, pinned_at, unread, title_source
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    workspace, id, title, status, updated_at, agent, sdk_session_id, turns, archived, pinned, pinned_at, unread, title_source, ephemeral
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   const insertLegacy = database.prepare(`${insertSql} ON CONFLICT(workspace, id) DO NOTHING`);
   const upsert = database.prepare(`${insertSql} ON CONFLICT(workspace, id) DO UPDATE SET
     title = excluded.title, status = excluded.status, updated_at = excluded.updated_at,
     agent = excluded.agent, sdk_session_id = excluded.sdk_session_id, turns = excluded.turns,
     archived = excluded.archived, pinned = excluded.pinned, pinned_at = excluded.pinned_at,
-    unread = excluded.unread, title_source = excluded.title_source`);
+    unread = excluded.unread, title_source = excluded.title_source, ephemeral = excluded.ephemeral`);
   const setArchived = database.prepare(`UPDATE threads SET archived = ?, updated_at = ? WHERE workspace = ? AND id = ?`);
   const removeSql = database.prepare(`DELETE FROM threads WHERE workspace = ? AND id = ?`);
 
@@ -92,7 +95,7 @@ export async function openThreadStore(database: DatabaseSync, appRoot: string, w
       workspace, thread.id, thread.title, thread.status, thread.updatedAt, thread.agent ?? "claude",
       thread.sdkSessionId ?? null, JSON.stringify(thread.turns), thread.archived ? 1 : 0,
       pinned ? 1 : 0, pinned ? (thread.pinnedAt ?? thread.updatedAt) : null,
-      thread.unread ? 1 : 0, thread.titleSource ?? "prompt",
+      thread.unread ? 1 : 0, thread.titleSource ?? "prompt", thread.ephemeral ? 1 : 0,
     ] as const;
   }
 

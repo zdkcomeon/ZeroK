@@ -70,6 +70,8 @@ interface RunOptions {
   skills?: SkillsConfigFile;
   /** 本轮请求携带的完整附件（含 base64）；优先于 turn.attachments。 */
   attachments?: PromptAttachment[];
+  /** 发给模型的提示。一次性任务用它代替界面上的短提示。 */
+  agentPrompt?: string;
 }
 
 function buildUserContent(prompt: string, attachments: PromptAttachment[]) {
@@ -134,7 +136,7 @@ function toSdkMcpServers(servers: McpServerEntry[]): Record<string, McpServerCon
 export async function runAgent(options: RunOptions) {
   const { workspace, thread, turn, runtime, sessionStore, abortController, canUseTool, emit, saveSession,
     mcpServers = [], skills = { mode: "none", skills: [] },
-    attachments = turn.attachments ?? [] } = options;
+    attachments = turn.attachments ?? [], agentPrompt } = options;
   const sdkMcpServers = toSdkMcpServers(mcpServers);
   const hasMcp = Object.keys(sdkMcpServers).length > 0;
   const skillOption = skills.mode === "all" ? "all" as const
@@ -165,7 +167,7 @@ export async function runAgent(options: RunOptions) {
       type: "user",
       message: {
         role: "user",
-        content: buildUserContent(turn.prompt, attachments) as SDKUserMessage["message"]["content"],
+        content: buildUserContent(agentPrompt ?? turn.prompt, attachments) as SDKUserMessage["message"]["content"],
       },
       parent_tool_use_id: null,
       session_id: resume ?? "",

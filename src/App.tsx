@@ -15,7 +15,6 @@ import {
   defaultSidebarWidth, loadPreferencesFromServer, maxSidebarWidth, minSidebarWidth,
   normalizeSidebarWidth, readPreferences, updatePreferences,
 } from "./theme";
-import { commitTaskPrompt } from "../shared/commit-task";
 import type { GitPublishAction } from "../shared/preferences";
 import { Transcript } from "./Transcript";
 import { Sidebar, WorkspaceDialog, WorkspaceDropdown } from "./WorkspaceChrome";
@@ -292,11 +291,13 @@ function App() {
         if (!provider || !model) return "missing-model";
         const queued = Boolean(active);
         void state.send({
-          prompt: commitTaskPrompt(next),
+          prompt: next === "commit" ? "提交当前更改" : "提交并推送当前更改",
           mode: "auto",
           providerId: provider.id,
           model,
           effort,
+          ephemeral: true,
+          commitAction: next,
         }, () => undefined, { background: true });
         return queued ? "queued" : "started";
       }} />

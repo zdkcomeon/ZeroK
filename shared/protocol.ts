@@ -161,6 +161,8 @@ export interface ThreadSummary {
    * `prompt` 为首条用户输入草稿，`auto` 为首轮结束后自动整理，`user` 为手动重命名。
    */
   titleSource?: ThreadTitleSource;
+  /** `ephemeral` 为 true 时是一次性后台任务，不出现在会话列表，完成后删除。 */
+  ephemeral?: boolean;
 }
 
 /** 更新单个任务元数据的 JSON 请求；至少提供一个字段。 */
@@ -237,6 +239,10 @@ export interface CreateTurnRequest {
   effort?: ThinkingEffort;
   /** `mode` 必填，可取 review、auto 或 read。 */
   mode: Mode;
+  /** `ephemeral` 为 true 时任务不进入会话列表，完成后删除。 */
+  ephemeral?: boolean;
+  /** `commitAction` 仅用于一次性提交任务。 */
+  commitAction?: "commit" | "commit-and-push";
 }
 
 /** 任务记录中一轮用户请求及对应的 Agent 执行结果。 */
@@ -349,6 +355,7 @@ export function summarize(thread: Thread): ThreadSummary {
     pinnedAt: pinned && pinnedAt ? pinnedAt : undefined,
     unread: Boolean(unread),
     titleSource: titleSource ?? "prompt",
+    ephemeral: Boolean(thread.ephemeral),
   };
 }
 

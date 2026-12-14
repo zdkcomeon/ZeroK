@@ -65,6 +65,15 @@ export function openDatabase(dataRoot: string) {
   if (!threadColumns.some(({ name }) => name === "title_source")) {
     database.exec("ALTER TABLE threads ADD COLUMN title_source TEXT NOT NULL DEFAULT 'prompt' CHECK (title_source IN ('prompt', 'auto', 'user'))");
   }
+  if (!threadColumns.some(({ name }) => name === "ephemeral")) {
+    database.exec("ALTER TABLE threads ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0 CHECK (ephemeral IN (0, 1))");
+  }
+
+  // 一次性提交任务不进会话列表；清掉已经落库的提交指令会话。
+  const commitTasks = database.prepare("DELETE FROM threads WHERE ephemeral = 1 OR turns LIKE '%Skill「提交更改」%'").run();
+  if (Number(commitTasks.changes) > 0) {
+    console.info(`database.purged_commit_threads count=${commitTasks.changes}`);
+  }
 
   // Codex SDK 已移除：一次性清掉历史 Codex 任务。
   const removed = database.prepare("DELETE FROM threads WHERE agent = 'codex'").run();
