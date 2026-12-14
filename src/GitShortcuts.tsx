@@ -72,7 +72,7 @@ export function GitShortcuts({
           if (!controller.signal.aborted) setStatus(next);
         })
         .catch(() => {
-          if (!controller.signal.aborted) setStatus(null);
+          // Keep the last counts. A failed refresh should not hide the shortcuts.
         });
     };
     load();
@@ -102,12 +102,11 @@ export function GitShortcuts({
         : "已在后台开始：先总结提交说明，再提交代码。");
   }
 
-  if (!status?.files.length) return note
-    ? <p className={`composer-shortcut-note${failed ? " is-error" : ""}`} role="status">{note}</p>
-    : null;
-
-  const shown = status.files.slice(0, 12);
-  const rest = status.files.length - shown.length;
+  const added = status?.added ?? 0;
+  const deleted = status?.deleted ?? 0;
+  const hasChanges = !status || status.files.length > 0;
+  const shown = status?.files.slice(0, 12) ?? [];
+  const rest = (status?.files.length ?? 0) - shown.length;
 
   return (
     <div className="composer-shortcuts" ref={root}>
@@ -117,15 +116,16 @@ export function GitShortcuts({
           className={`shortcut-pill${filesOpen ? " is-open" : ""}`}
           aria-expanded={filesOpen}
           aria-controls={filesId}
-          title="查看当前更改"
+          title={hasChanges ? "查看当前更改" : "没有可提交的更改"}
+          disabled={!shown.length}
           onClick={() => {
             setFilesOpen((open) => !open);
             setMenuOpen(false);
           }}
         >
           <span>更改</span>
-          <span className="shortcut-add">+{status.added}</span>
-          <span className="shortcut-del">-{status.deleted}</span>
+          <span className="shortcut-add">+{added}</span>
+          <span className="shortcut-del">-{deleted}</span>
         </button>
         {filesOpen && (
           <div className="shortcut-popover" id={filesId} role="listbox" aria-label="当前更改">
@@ -141,7 +141,7 @@ export function GitShortcuts({
       </div>
       <div className="shortcut-menu">
         <div className={`shortcut-pill shortcut-publish${menuOpen ? " is-open" : ""}`}>
-          <button type="button" onClick={() => start(action)}>
+          <button type="button" disabled={!hasChanges} title={hasChanges ? actionLabels[action] : "没有可提交的更改"} onClick={() => start(action)}>
             <span>{actionLabels[action]}</span>
           </button>
           <button

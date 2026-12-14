@@ -13,7 +13,7 @@ const secretPath = /(^|\/)(\.env($|\.)|\.zerok(\/|$)|credentials\.json$|secrets\
 const emptyStatus: GitStatus = { branch: null, added: 0, deleted: 0, files: [] };
 
 function git(args: string[], cwd: string, timeout = 8_000) {
-  return exec("git", args, { cwd, timeout, maxBuffer: 2_000_000, encoding: "utf8" });
+  return exec("git", args, { cwd, timeout, maxBuffer: 8_000_000, encoding: "utf8" });
 }
 
 function gitErrorText(error: unknown) {
@@ -64,7 +64,7 @@ async function countNewLines(cwd: string, relPath: string) {
 }
 
 async function readPorcelain(cwd: string) {
-  const { stdout } = await git(["status", "--porcelain=v1", "-z", "-uall"], cwd, 4_000);
+  const { stdout } = await git(["status", "--porcelain=v1", "-z", "-uall"], cwd, 15_000);
   const parts = stdout.split("\0");
   const files: GitFileChange[] = [];
   const stagePaths: string[] = [];
@@ -93,7 +93,7 @@ async function lineStats(cwd: string, files: GitFileChange[]) {
   let added = 0;
   let deleted = 0;
   try {
-    const { stdout } = await git(["diff", "--numstat", "HEAD"], cwd, 4_000);
+    const { stdout } = await git(["diff", "--numstat", "HEAD"], cwd, 15_000);
     for (const line of stdout.split("\n")) {
       if (!line.trim()) continue;
       const [plus, minus, path] = line.split("\t");
@@ -122,7 +122,12 @@ export async function readGitStatus(cwd: string): Promise<GitStatus> {
     const { stdout } = await git(["branch", "--show-current"], cwd, 2_000);
     const branch = stdout.trim() || "detached HEAD";
     const { files } = await readPorcelain(cwd);
-    const stats = files.length ? await lineStats(cwd, files) : { added: 0, deleted: 0 };
+    let stats = { added: 0, deleted: 0 };
+    try {
+      stats = files.length ? await lineStats(cwd, files) : stats;
+    } catch (error) {
+      console.warn("git_status.stats_failed", new Error(gitErrorText(error).slice(0, 200) || "git diff failed"));
+    }
     return { branch, ...stats, files };
   } catch (error) {
     console.warn("git_status.failed", new Error(gitErrorText(error).slice(0, 200) || "git status failed"));

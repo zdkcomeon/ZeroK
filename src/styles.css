@@ -1638,8 +1638,9 @@ button.context-card-row:hover:not(.is-static) { background: color-mix(in srgb, v
   font-size: 12px;
   line-height: 1;
 }
-.shortcut-pill:hover,
+.shortcut-pill:hover:not(:disabled),
 .shortcut-pill.is-open { color: var(--text); background: var(--hover); }
+.shortcut-pill:disabled { opacity: .55; cursor: default; }
 .shortcut-add, .shortcut-del { font-variant-numeric: tabular-nums; font-weight: 560; }
 .shortcut-add { color: var(--added); }
 .shortcut-del { color: var(--removed); }
